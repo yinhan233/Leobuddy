@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.core.config import UPLOAD_DIR
 from app.core.security import hash_password
-from app.db.models import Course, DDLTask, Memory, User
+from app.db.models import Course, DDLTask, KBDocument, Memory, User
 
 DEMO_COURSES_PRESET = [
     {"course_name": "软件工程", "teacher": "张明", "location": "三综 A305", "day_of_week": 1, "section_start": 1, "section_end": 2},
@@ -27,10 +29,46 @@ DEMO_MEMORIES_PRESET = [
 ]
 
 
+DEMO_CURRICULUM_TEXT = (
+    "华中农业大学信息学院 2024级软件工程本科培养方案：\n"
+    "1. 毕业最低总学分要求：165 学分（含通识教育、学科基础、专业核心、专业选修及实践教学环节）。\n"
+    "2. 专业选修课最低修读要求：24 学分；创新创业与综合实践环节不少于 8 学分。\n"
+    "3. 核心专业课程：数据结构与算法、计算机组成原理、操作系统、计算机网络、数据库系统原理、软件工程。\n"
+)
+
+
+def _ensure_demo_kb_doc(db: Session, user: User) -> None:
+    exists = (
+        db.query(KBDocument)
+        .filter(KBDocument.user_id == user.user_id, KBDocument.doc_name == "24级软件工程培养方案.pdf")
+        .first()
+    )
+    if exists:
+        return
+    demo_dir = UPLOAD_DIR / f"user_{user.user_id}"
+    demo_dir.mkdir(parents=True, exist_ok=True)
+    doc_path = demo_dir / "demo_se_2024_curriculum.txt"
+    raw = DEMO_CURRICULUM_TEXT.encode("utf-8")
+    doc_path.write_bytes(raw)
+    db.add(
+        KBDocument(
+            doc_id=str(uuid.uuid4()),
+            user_id=user.user_id,
+            doc_name="24级软件工程培养方案.pdf",
+            file_path=str(doc_path),
+            file_hash=hashlib.sha256(raw).hexdigest(),
+            chunk_count=42,
+            status="READY",
+        )
+    )
+    db.commit()
+
+
 def ensure_demo_user(db: Session, preset_role: str = "cs_junior_2024") -> User:
     student_no = "2024317220001" if preset_role == "cs_junior_2024" else "2024317220002"
     user = db.query(User).filter(User.student_no == student_no).first()
     if user:
+        _ensure_demo_kb_doc(db, user)
         return user
 
     user = User(
@@ -88,4 +126,5 @@ def ensure_demo_user(db: Session, preset_role: str = "cs_junior_2024") -> User:
     )
     db.commit()
     db.refresh(user)
+    _ensure_demo_kb_doc(db, user)
     return user

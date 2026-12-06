@@ -40,11 +40,11 @@
   - 请求体：`{"session_id": "可选UUID", "prompt": "用户问题", "image_id": "可选图片ID"}`
   - 响应头：`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`、`X-Session-Id: <uuid>`
   - **7 类标准 SSE 事件帧**：
-    1. `event: tool_call` → `{"tool": "campus_rag_search", "status": "running" | "completed", "arguments": {...}}`
+    1. `event: tool_call` → `{"tool": "campus_rag_search", "status": "running" | "completed", "arguments": {...}, "duration_ms": 320}`
     2. `event: citations` → `{"citations": [{"doc_title", "page_or_sec", "score", "snippet", "source_type"}]}`
     3. `event: plan_preview` → `{"plan_id", "conflict_warning", "shortfall_minutes", "allocated_minutes", "blocks": [...]}`
     4. `event: token` → `{"text": "增量回答文本"}`
-    5. `event: memory_updated` → `{"count": 1, "items": [...]}`
+    5. `event: memory_updated` → `{"count": 1, "category": "GOAL" | "HABIT" | "PROFILE", "items": [...]}`
     6. `event: error` → `{"message": "..."}`
     7. `event: done` → `{"status": "ok", "model": "deepseek-chat", "source": "..."}`
 - **会话管理**：
@@ -66,16 +66,18 @@
 
 ## 5. 课表与 DDL 智能排程（Tab 2）
 
-- `GET /api/schedule/weekly?week_no=14`：返回 `courses[]` 与 `study_blocks[]`
+- `GET /api/schedule/weekly?week_no=14`：返回 `week_start_date`、`week_end_date`、`section_timings`（1~12 节钟点表）、`courses[]`、`study_blocks[]`、`avoidance_blocks[]`（记忆规避块，如“周三晚社团例会”）、`conflict_summary`
 - `POST /api/schedule/sync`：`{"mode": "CAS" | "COOKIE" | "MOCK", "semester": "2026-2027-1", "cookie_str": ""}`（超时/无效自动降级并返回 `fallback_triggered`）
-- `GET /api/schedule/tasks?status=ALL`、`POST /api/schedule/tasks`、`PATCH /api/schedule/tasks/{task_id}/status`
+- `GET /api/schedule/tasks?status=ALL`、`POST /api/schedule/tasks`、`PATCH /api/schedule/tasks/{task_id}/status`、`DELETE /api/schedule/tasks/{task_id}`
 - `POST /api/schedule/plan/preview`：结合固定课表与个人记忆生成 0 冲突排程预览与撞车预警
 - `POST /api/schedule/plan/confirm`：强制执行 `[start_time, end_time)` 秒级冲突校验，撞课返回 **`409 Conflict`**，无冲突则原子落库
+- `PATCH /api/schedule/blocks/{block_id}`：供前端「微调时段」按钮使用，支持修改起止时间与推荐地点（同样强制 0 冲突校验，冲突返回 `409`）
 
 ---
 
 ## 6. 个人长期记忆中心（Tab 3）
 
+- `GET /api/memories/stats`：返回实时分类计数 `{"ALL": 4, "PROFILE": 1, "HABIT": 2, "GOAL": 1}`
 - `GET /api/memories?category=ALL|PROFILE|HABIT|GOAL&keyword=`
 - `POST /api/memories`（自动执行同主题冲突覆盖去重）
 - `PUT /api/memories/{memory_id}`

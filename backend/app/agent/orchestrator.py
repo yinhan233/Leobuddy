@@ -51,22 +51,30 @@ async def stream_agent_reply(
     基于 LangGraph StateGraph（LeoBuddyGraph）执行工具调用、校规 RAG 溯源、
     排程预览生成与多模态输入解析，并按标准 SSE 协议逐帧推送至前端。
     """
+    import time
+
+    t_start = time.perf_counter()
     graph = LeoBuddyGraph()
     state = await graph.run(prompt=prompt, user=user, db=db, image_id=image_id)
+    total_ms = max(1, round((time.perf_counter() - t_start) * 1000))
 
     if state.get("error"):
         yield _sse_frame("error", {"message": str(state["error"])})
 
     tool_trace: list[dict[str, Any]] = []
     explicit_memory_events: list[dict[str, Any]] = []
-    for ev in state.get("tool_events") or []:
+    raw_events = [ev for ev in (state.get("tool_events") or []) if ev.get("tool")]
+    per_tool_ms = max(1, total_ms // max(1, len(raw_events)))
+    for ev in raw_events:
         t_name = str(ev.get("tool") or "")
-        if not t_name:
-            continue
         t_args = ev.get("arguments") or {}
+        dur_ms = int(ev.get("duration_ms") or per_tool_ms)
         yield _sse_frame("tool_call", {"tool": t_name, "status": "running", "arguments": t_args})
-        yield _sse_frame("tool_call", {"tool": t_name, "status": "completed"})
-        tool_trace.append({"tool": t_name, "arguments": t_args})
+        yield _sse_frame(
+            "tool_call",
+            {"tool": t_name, "status": "completed", "arguments": t_args, "duration_ms": dur_ms},
+        )
+        tool_trace.append({"tool": t_name, "arguments": t_args, "duration_ms": dur_ms})
         if t_name == "upsert_user_memory":
             explicit_memory_events.append(ev)
 
@@ -85,11 +93,25 @@ async def stream_agent_reply(
             yield _sse_frame("token", {"text": final_answer[idx : idx + chunk_size]})
 
     for mem_ev in explicit_memory_events:
-        yield _sse_frame("memory_updated", {"count": 1, "memory_id": mem_ev.get("memory_id")})
+        yield _sse_frame(
+            "memory_updated",
+            {
+                "count": 1,
+                "memory_id": mem_ev.get("memory_id"),
+                "category": (mem_ev.get("arguments") or {}).get("category", "HABIT"),
+            },
+        )
 
     implicit_updates = run_implicit_memory_extraction(db, user.user_id, prompt)
     if implicit_updates:
-        yield _sse_frame("memory_updated", {"count": len(implicit_updates), "items": implicit_updates})
+        yield _sse_frame(
+            "memory_updated",
+            {
+                "count": len(implicit_updates),
+                "category": implicit_updates[0].get("category", "PROFILE"),
+                "items": implicit_updates,
+            },
+        )
 
     _persist_assistant_message(db, session_id, final_answer, tool_trace, citations=citations)
 

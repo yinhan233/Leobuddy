@@ -14,6 +14,20 @@ from app.schemas.dto import MemoryCreateRequest, MemoryResponse, MemoryUpdateReq
 router = APIRouter(prefix="/api/memories", tags=["Memories"])
 
 
+@router.get("/stats")
+def get_memory_stats(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """返回三维个人记忆实时分类计数，供 Flutter 记忆中心顶部筛选标签渲染。"""
+    rows = db.query(Memory.category).filter(Memory.user_id == user.user_id).all()
+    counts = {"ALL": len(rows), "PROFILE": 0, "HABIT": 0, "GOAL": 0}
+    for (cat,) in rows:
+        if cat in counts:
+            counts[cat] += 1
+    return counts
+
+
 @router.get("", response_model=list[MemoryResponse])
 def list_memories(
     category: str = Query(default="ALL"),

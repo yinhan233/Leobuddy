@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import re
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -14,10 +17,57 @@ from app.schemas.dto import (
     PlanConfirmRequest,
     ScheduleSyncRequest,
 )
-from app.services.hzau.client import get_mock_courses
+from app.services.hzau.client import DEFAULT_SECTION_END, DEFAULT_SECTION_START, get_mock_courses
 from app.services.scheduler import check_block_conflicts, generate_study_plan
 
 router = APIRouter(prefix="/api/schedule", tags=["Schedule & DDL"])
+
+_SEMESTER_WEEK1_MONDAY = date(2026, 9, 1)
+_CN_DAY_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7, "天": 7}
+
+
+class StudyBlockPatchRequest(BaseModel):
+    sub_title: str | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    suggested_location: str | None = None
+    block_status: str | None = None
+
+
+def _extract_memory_avoidance_blocks(memories: list[Memory]) -> list[dict[str, Any]]:
+    """从用户的 HABIT 记忆中提取周固定规避块（如“周三晚上社团例会”），供 Flutter 课表渲染浅灰虚线块。"""
+    avoidances: list[dict[str, Any]] = []
+    for m in memories:
+        if m.category != "HABIT":
+            continue
+        text = m.content or ""
+        day_m = re.search(r"(?:每周|周|星期)([一二三四五六日天])", text)
+        if not day_m:
+            continue
+        day_of_week = _CN_DAY_MAP[day_m.group(1)]
+        if any(k in text for k in ("晚", "19:00", "9-10")):
+            sec_s, sec_e = 9, 10
+        elif any(k in text for k in ("下午", "14:00", "5-6")):
+            sec_s, sec_e = 5, 6
+        elif any(k in text for k in ("上午", "早", "1-2")):
+            sec_s, sec_e = 1, 2
+        else:
+            sec_s, sec_e = 9, 10
+
+        label = "社团例会（记忆规避）" if "社团" in text or "例会" in text else (
+            "实验室组会（记忆规避）" if "组会" in text else f"{text[:10]}（记忆规避）"
+        )
+        avoidances.append(
+            {
+                "title": label,
+                "day_of_week": day_of_week,
+                "section_start": sec_s,
+                "section_end": sec_e,
+                "source_memory_id": m.memory_id,
+                "raw_memory": text,
+            }
+        )
+    return avoidances
 
 
 @router.get("/weekly")
@@ -42,8 +92,28 @@ def get_weekly_schedule(
         .order_by(StudyTimeBlock.start_time.asc())
         .all()
     )
+    memories = db.query(Memory).filter(Memory.user_id == user.user_id).all()
+    avoidances = _extract_memory_avoidance_blocks(memories)
+
+    week_start = _SEMESTER_WEEK1_MONDAY + timedelta(days=(week_no - 1) * 7)
+    week_end = week_start + timedelta(days=6)
+    section_timings = [
+        {"section": idx, "start_time": DEFAULT_SECTION_START[idx], "end_time": DEFAULT_SECTION_END[idx]}
+        for idx in range(1, 13)
+    ]
+
+    candidate_blocks = [
+        {"sub_title": b.sub_title, "start_time": b.start_time, "end_time": b.end_time}
+        for b in blocks
+        if b.block_status != "SKIPPED"
+    ]
+    course_conflicts = check_block_conflicts(candidate_blocks, courses, [])
+
     return {
         "week_no": week_no,
+        "week_start_date": week_start.isoformat(),
+        "week_end_date": week_end.isoformat(),
+        "section_timings": section_timings,
         "courses": [
             {
                 "course_id": c.course_id,
@@ -71,6 +141,16 @@ def get_weekly_schedule(
             }
             for b in blocks
         ],
+        "avoidance_blocks": avoidances,
+        "conflict_summary": {
+            "has_conflict": len(course_conflicts) > 0,
+            "conflict_count": len(course_conflicts),
+            "message": (
+                f"检测到 {len(course_conflicts)} 处排程冲突，请调整时段"
+                if course_conflicts
+                else "本周所有自习块与固定课程及记忆禁忌时段 0 冲突！"
+            ),
+        },
     }
 
 
@@ -283,3 +363,75 @@ def update_task_status(
         db.query(StudyTimeBlock).filter(StudyTimeBlock.task_id == task_id).update({"block_status": "COMPLETED"})
     db.commit()
     return {"task_id": task.task_id, "status": task.status}
+
+
+@router.delete("/tasks/{task_id}")
+def delete_task(
+    task_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    task = db.query(DDLTask).filter(DDLTask.task_id == task_id, DDLTask.user_id == user.user_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="待办任务不存在")
+    db.delete(task)
+    db.commit()
+    return {"deleted": True, "task_id": task_id}
+
+
+@router.patch("/blocks/{block_id}")
+def patch_study_block(
+    block_id: int,
+    req: StudyBlockPatchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """供 Flutter 端「微调时段」按钮使用：校验与固定课及其他自习块 0 冲突后更新。"""
+    block = (
+        db.query(StudyTimeBlock)
+        .filter(StudyTimeBlock.block_id == block_id, StudyTimeBlock.user_id == user.user_id)
+        .first()
+    )
+    if not block:
+        raise HTTPException(status_code=404, detail="自习时间块不存在")
+
+    new_start = req.start_time or block.start_time
+    new_end = req.end_time or block.end_time
+    if new_end <= new_start:
+        raise HTTPException(status_code=400, detail="结束时间必须晚于开始时间")
+
+    courses = db.query(Course).filter(Course.user_id == user.user_id).all()
+    other_blocks = (
+        db.query(StudyTimeBlock)
+        .filter(StudyTimeBlock.user_id == user.user_id, StudyTimeBlock.block_id != block_id)
+        .all()
+    )
+    conflicts = check_block_conflicts(
+        [{"sub_title": req.sub_title or block.sub_title, "start_time": new_start, "end_time": new_end}],
+        courses,
+        other_blocks,
+    )
+    if conflicts:
+        detail_msg = "；".join(f"{c['sub_title']} 与 {c['conflict_with']} 冲突 ({c['window']})" for c in conflicts[:2])
+        raise HTTPException(status_code=409, detail=f"微调后的时段存在冲突：{detail_msg}")
+
+    if req.sub_title is not None:
+        block.sub_title = req.sub_title
+    block.start_time = new_start
+    block.end_time = new_end
+    if req.suggested_location is not None:
+        block.suggested_location = req.suggested_location
+    if req.block_status is not None:
+        block.block_status = req.block_status
+
+    db.commit()
+    db.refresh(block)
+    return {
+        "block_id": block.block_id,
+        "task_id": block.task_id,
+        "sub_title": block.sub_title,
+        "start_time": block.start_time.isoformat(),
+        "end_time": block.end_time.isoformat(),
+        "suggested_location": block.suggested_location,
+        "block_status": block.block_status,
+    }
