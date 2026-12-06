@@ -1,0 +1,121 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:leobuddy_app/core/adaptive_shell.dart';
+import 'package:leobuddy_app/main.dart';
+import 'package:leobuddy_app/screens/login_demo_screen.dart';
+
+const _studentIdField = Key('student-id-field');
+const _passwordField = Key('password-field');
+const _visibilityButton = Key('password-visibility-button');
+const _loginButton = Key('login-submit-button');
+const _demoButton = Key('demo-login-button');
+
+Future<void> _pumpLogin(WidgetTester tester) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(390, 844);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  await tester.pumpWidget(const ProviderScope(child: LeoBuddyApp()));
+}
+
+TextField _textField(WidgetTester tester, Key key) {
+  return tester.widget<TextField>(find.byKey(key));
+}
+
+void _expectWorkspace() {
+  expect(find.byType(LoginDemoScreen), findsNothing);
+  expect(find.byType(AdaptiveShell), findsOneWidget);
+  final navigation = find.byType(BottomNavigationBar);
+  expect(navigation, findsOneWidget);
+  for (final label in ['对话', '课表日程', '个人记忆']) {
+    expect(find.descendant(of: navigation, matching: find.text(label)),
+        findsOneWidget);
+  }
+}
+
+void main() {
+  testWidgets('empty student id is rejected and focused', (tester) async {
+    await _pumpLogin(tester);
+    await tester.enterText(find.byKey(_passwordField), '123456');
+    await tester.tap(find.byKey(_loginButton));
+    await tester.pump();
+
+    expect(find.text('请输入华农学号'), findsOneWidget);
+    expect(find.text('密码至少 6 位'), findsNothing);
+    expect(_textField(tester, _studentIdField).focusNode!.hasFocus, isTrue);
+    expect(find.byType(AdaptiveShell), findsNothing);
+  });
+
+  testWidgets('password five fails and six enters the shared shell',
+      (tester) async {
+    await _pumpLogin(tester);
+    await tester.enterText(find.byKey(_studentIdField), ' 2024317220001 ');
+    await tester.enterText(find.byKey(_passwordField), '12345');
+    await tester.tap(find.byKey(_loginButton));
+    await tester.pump();
+
+    expect(find.text('密码至少 6 位'), findsOneWidget);
+    expect(_textField(tester, _passwordField).focusNode!.hasFocus, isTrue);
+    expect(find.byType(AdaptiveShell), findsNothing);
+
+    await tester.enterText(find.byKey(_passwordField), '123456');
+    await tester.pump();
+    expect(find.text('密码至少 6 位'), findsNothing);
+
+    await tester.tap(find.byKey(_loginButton));
+    await tester.pump();
+    _expectWorkspace();
+  });
+
+  testWidgets('demo bypasses invalid fields and enters the same shell',
+      (tester) async {
+    await _pumpLogin(tester);
+    await tester.enterText(find.byKey(_passwordField), '1');
+    await tester.tap(find.byKey(_loginButton));
+    await tester.pump();
+    expect(find.text('请输入华农学号'), findsOneWidget);
+    expect(find.text('密码至少 6 位'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(_demoButton));
+    await tester.tap(find.byKey(_demoButton));
+    await tester.pump();
+    _expectWorkspace();
+  });
+
+  testWidgets('three non-BMP graphemes do not pass six-character validation',
+      (tester) async {
+    await _pumpLogin(tester);
+    await tester.enterText(find.byKey(_studentIdField), '2024317220001');
+    await tester.enterText(find.byKey(_passwordField), '𐐀𐐁𐐂');
+    expect(_textField(tester, _passwordField).controller!.text.length, 6);
+
+    await tester.tap(find.byKey(_loginButton));
+    await tester.pump();
+
+    expect(find.text('密码至少 6 位'), findsOneWidget);
+    expect(find.byType(AdaptiveShell), findsNothing);
+  });
+
+  testWidgets('password visibility preserves text and selection',
+      (tester) async {
+    await _pumpLogin(tester);
+    await tester.enterText(find.byKey(_passwordField), 'abcdef');
+    final controller = _textField(tester, _passwordField).controller!;
+    const selection = TextSelection(baseOffset: 2, extentOffset: 4);
+    controller.selection = selection;
+    await tester.pump();
+
+    await tester.tap(find.byKey(_visibilityButton));
+    await tester.pump();
+    expect(_textField(tester, _passwordField).obscureText, isFalse);
+    expect(controller.text, 'abcdef');
+    expect(controller.selection, selection);
+
+    await tester.tap(find.byKey(_visibilityButton));
+    await tester.pump();
+    expect(_textField(tester, _passwordField).obscureText, isTrue);
+    expect(controller.text, 'abcdef');
+    expect(controller.selection, selection);
+  });
+}
