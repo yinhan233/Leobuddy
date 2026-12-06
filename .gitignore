@@ -1,0 +1,33 @@
+# ===== 逆向工程产物（不提交）=====
+# 原始安装包与反编译/解包产物体积大且可能含版权内容
+reverse/apk/*.apk
+reverse/apk/*.apk.*
+reverse/apk-extracted/
+reverse/jadx-out/
+reverse/tools/
+reverse/wxapkg/
+reverse/*.log
+
+# ===== 敏感信息 =====
+.env
+.env.*
+!.env.example
+*.local
+secrets/
+.state/
+*.session.json
+reverse/findings/private/
+
+# ===== IDE 配置 =====
+.idea/
+
+# ===== 上传缓存 =====
+.uploads/
+
+# ===== 通用 =====
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.DS_Store
+Thumbs.db
