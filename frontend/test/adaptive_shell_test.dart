@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:leobuddy_app/core/adaptive_shell.dart';
 import 'package:leobuddy_app/core/shell_tab.dart';
 import 'package:leobuddy_app/core/theme/app_colors.dart';
 import 'package:leobuddy_app/core/theme/app_theme.dart';
-import 'package:leobuddy_app/main.dart';
 
 const _wideSidebar = Key('wide-sidebar');
 const _narrowNavigation = Key('narrow-navigation');
@@ -14,7 +14,15 @@ Future<void> _pumpApp(WidgetTester tester, Size size) async {
   tester.view.physicalSize = size;
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
-  await tester.pumpWidget(const ProviderScope(child: LeoBuddyApp()));
+  await tester.pumpWidget(
+    ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.light,
+        themeMode: ThemeMode.light,
+        home: const AdaptiveShell(),
+      ),
+    ),
+  );
 }
 
 Future<void> _resize(WidgetTester tester, Size size) async {
