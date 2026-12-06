@@ -23,6 +23,10 @@ backend/data/
 backend/uploads/
 reverse/findings/private/
 
+# ===== IDE 配置 =====
+.idea/
+.vscode/
+
 # ===== 演示文稿（PPT）产物 =====
 presentation/
 *.ppt
@@ -45,9 +49,7 @@ env/
 .pytest_cache/
 *.egg-info/
 
-# ===== IDE 与系统 =====
-.idea/
-.vscode/
+# ===== 系统 =====
 node_modules/
 .DS_Store
 Thumbs.db
