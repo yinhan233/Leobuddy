@@ -45,24 +45,25 @@ class TestPaymentLinks(unittest.TestCase):
         self.assertIn("https://example.com/wechat/pay?order=1", links)
         self.assertTrue(all(link.startswith("http") for link in links))
 
-    def test_resolve_network_links_reads_pays_page_only(self) -> None:
+    def test_resolve_network_links_reads_pays_redirect_only(self) -> None:
         class FakeCas:
             logged_in = True
 
             def __init__(self) -> None:
                 self.calls: list[str] = []
 
-            def get_text(self, url: str, params=None):
+            def get_text(self, url: str, params=None, **kwargs):
                 self.calls.append(url)
-                if url.endswith("/sso/ids"):
-                    return "https://zizhu.hzau.edu.cn/home", "<html></html>"
-                return (
-                    "https://zizhu.hzau.edu.cn/pays",
-                    '<a href="/pay/alipay">支付宝充值</a>',
-                )
+                return "https://zizhu.hzau.edu.cn/home", "<html></html>"
+
+            def request(self, method: str, url: str, **kwargs):
+                self.calls.append(url)
+                return 302, "https://zizhu.hzau.edu.cn/pay/alipay", ""
 
         cas = FakeCas()
         result = CampusPaymentService.resolve_network_payment_links(cas)
+        self.assertEqual(result["status"], 302)
+        self.assertFalse(result["followed"])
         self.assertEqual(result["alipay"], ["https://zizhu.hzau.edu.cn/pay/alipay"])
         self.assertEqual(result["wechat"], [])
         self.assertFalse(any("/pay/alipay" in url for url in cas.calls))

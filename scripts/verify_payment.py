@@ -93,9 +93,10 @@ def verify_login(username: str, password: str) -> bool:
         final_url = cas.login(username, password)
         print(f"   -> CAS 登录成功: {final_url[:100]}")
         result = CampusPaymentService.resolve_network_payment_links(cas)
-        print(f"   -> 充值页: {result['url']}")
+        print(f"   -> 充值页响应: status={result['status']}, url={result['url']}")
         print(f"   -> 支付宝链接: {result['alipay'] or '未解析到'}")
         print(f"   -> 微信链接: {result['wechat'] or '未解析到（网费微信渠道需企业微信工作台）'}")
+        print("   -> 已停在跳转响应，未进入收银台、未发起支付")
         return bool(result["alipay"])
     except CasAuthError as exc:
         print(f"   -> 登录/解析失败: {exc}")

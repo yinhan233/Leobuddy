@@ -193,17 +193,24 @@ class CampusPaymentService:
     def resolve_network_payment_links(cls, cas: CasSession) -> dict[str, Any]:
         """CAS 登录后解析网络自助服务充值页，返回支付宝/微信等跳转链接。
 
-        只读取 /pays 页面中的链接，不访问支付链接本身，避免生成待支付订单。
+        只读取 /pays 的响应或 302 Location，不跟随进入支付收银台，避免生成待支付订单。
         """
         if not cas.logged_in:
             raise CasAuthError("请先调用 CasSession.login() 完成统一身份认证")
 
         cas.get_text(f"{cls.ZIZHU_BASE}/sso/ids")
-        final_url, html = cas.get_text(f"{cls.ZIZHU_BASE}/pays")
-        if "/login" in final_url:
-            raise CasAuthError("网络自助服务未建立登录会话，请检查 CAS 登录状态")
+        status, target_url, html = cas.request(
+            "GET", f"{cls.ZIZHU_BASE}/pays", follow_redirects=False
+        )
+        if status in (301, 302, 303, 307, 308):
+            if "/login" in target_url:
+                raise CasAuthError("网络自助服务未建立登录会话，请检查 CAS 登录状态")
+            links = [target_url]
+            followed = False
+        else:
+            links = extract_payment_links(html, target_url)
+            followed = True
 
-        links = extract_payment_links(html, final_url)
         alipay = [url for url in links if "alipay" in url.lower()]
         wechat = [
             url
@@ -213,7 +220,9 @@ class CampusPaymentService:
         if not alipay:
             alipay = [f"{cls.ZIZHU_BASE}/pay/alipay"]
         return {
-            "url": final_url,
+            "url": target_url,
+            "status": status,
+            "followed": followed,
             "alipay": alipay,
             "wechat": wechat,
             "links": links,

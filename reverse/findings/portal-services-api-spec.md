@@ -109,9 +109,9 @@
 
 | 费用 | 官方入口 | 支付渠道 | 验证结论 |
 | --- | --- | --- | --- |
-| 学费 | `http://jccpay.hzau.edu.cn/` | 支付宝 / 微信（以收银台为准） | ASP.NET 登录页含 `txt_yhm`、`txt_pwd`、`txt_yzm` 与 `__VIEWSTATE`，图形验证码阻断纯自动登录；渠道需登录后在收银台选择 |
-| 网费 | `https://zizhu.hzau.edu.cn/pays` | 支付宝直链、企业微信 | 未登录访问 `/pays`、`/pay/alipay` 均 `302 -> /login`；`/pay/wechat`、`/pay/wxpay` 为 `404`；微信渠道走“企业微信 > 工作台 > 缴费 > 网络缴费” |
-| 电费 | `https://sdgl.hzau.edu.cn/mobile/` | 企业微信（微信支付） | 电控移动端为企业微信 OAuth + Token 鉴权，充值页 `pages/topUpPayment/CN/index`，支付接口 `GET /api/wx/pay`，未发现支付宝入口 |
+| 学费 | `http://jccpay.hzau.edu.cn/` | 支付宝 / 微信（以收银台为准） | 登录页含 `txt_yhm`、`txt_pwd`、`txt_yzm` 与 `__VIEWSTATE`，图形验证码阻断纯自动登录；财务平台 CAS SSO 可进入 `Newindex.aspx`，但 `jump.aspx?sysid=zfpt/zhcx` 均返回“用户信息丢失” |
+| 网费 | `https://zizhu.hzau.edu.cn/pays` | 支付宝直链、企业微信 | 已用真实账号验证：CAS 登录后 `/pays` 返回 `302 -> /pay/alipay`；`/pay/wechat`、`/pay/wxpay` 为 `404`；微信渠道走“企业微信 > 工作台 > 缴费 > 网络缴费” |
+| 电费 | `https://sdgl.hzau.edu.cn/mobile/` | 企业微信（微信支付） | 电控移动端为企业微信 OAuth + Token 鉴权，充值页 `pages/topUpPayment/CN/index`，支付接口 `GET /api/wx/pay`，未发现支付宝入口；账号登录接口为 `POST /login`（含验证码） |
 
 企业微信 OAuth 入口（`sdgl` 前端常量）：
 
@@ -121,7 +121,7 @@ https://open.weixin.qq.com/connect/oauth2/authorize?appid=wxc0d5e05946cff6e1
 &response_type=code&scope=snsapi_base&agentid=1000143&state=qywx#wechat_redirect
 ```
 
-**实现边界**：客户端 `CampusPaymentService` 仅返回官方缴费入口与渠道跳转链接；网费登录后只解析 `/pays` 页面中的链接，不访问支付链接本身；不提交订单、不代扣款、不保存支付凭据。真实支付需用户在官方页面或企业微信内手动确认。电费与学费无可用账号时无法完成端到端实付验证。
+**实现边界**：客户端 `CampusPaymentService` 仅返回官方缴费入口与渠道跳转链接；网费登录后只读取 `/pays` 的 302 Location，不跟随进入支付收银台；不提交订单、不代扣款、不保存支付凭据。真实支付需用户在官方页面或企业微信内手动确认。学费因图形验证码与财务子系统“用户信息丢失”无法端到端实测；电费因企业微信 OAuth/账号验证码无法在纯脚本环境完成实付验证。
 
 ---
 

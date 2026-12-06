@@ -7,8 +7,8 @@ import json
 import re
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
-from urllib.request import HTTPCookieProcessor, Request, build_opener
+from urllib.parse import quote, urlencode, urljoin
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
 
 from .crypto import encrypt_cas_password
 
@@ -20,6 +20,13 @@ class CasAuthError(RuntimeError):
     """CAS 认证失败或需要人工二次验证（如验证码/短信 MFA）。"""
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """阻止 urllib 自动跟随跳转，便于调用方读取 302 Location。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
 class CasSession:
     """维护 CAS 全局 TGC 与各校内子系统会话 Cookie 的轻量客户端。"""
 
@@ -27,6 +34,9 @@ class CasSession:
         self.timeout = timeout
         self.cookie_jar = cookielib.CookieJar()
         self.opener = build_opener(HTTPCookieProcessor(self.cookie_jar))
+        self._no_redirect_opener = build_opener(
+            HTTPCookieProcessor(self.cookie_jar), _NoRedirectHandler()
+        )
         self.username: str = ""
         self.logged_in: bool = False
 
@@ -38,8 +48,12 @@ class CasSession:
         params: dict[str, Any] | None = None,
         data: bytes | None = None,
         headers: dict[str, str] | None = None,
+        follow_redirects: bool = True,
     ) -> tuple[int, str, str]:
-        """发送 HTTP 请求并返回 (status, final_url, body_text)。"""
+        """发送 HTTP 请求并返回 (status, final_url, body_text)。
+
+        ``follow_redirects=False`` 时不自动跟随 3xx，final_url 返回 Location 指向的地址。
+        """
         target = url
         if params:
             sep = "&" if "?" in target else "?"
@@ -50,19 +64,31 @@ class CasSession:
             req_headers.update(headers)
 
         req = Request(target, data=data, headers=req_headers, method=method.upper())
+        opener = self.opener if follow_redirects else self._no_redirect_opener
         try:
-            with self.opener.open(req, timeout=self.timeout) as resp:
+            with opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return resp.status, resp.geturl(), raw
         except HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            if not follow_redirects and exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location") or target
+                return exc.code, urljoin(target, location), err_body
             raise CasAuthError(f"HTTP {exc.code} ({target}): {err_body[:200]}") from exc
         except URLError as exc:
             raise CasAuthError(f"网络请求失败 ({target}): {exc.reason}") from exc
 
-    def get_text(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> tuple[str, str]:
+    def get_text(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        follow_redirects: bool = True,
+    ) -> tuple[str, str]:
         """发起 GET 请求，返回 (final_url, text)。"""
-        _, final_url, text = self.request("GET", url, params=params, headers=headers)
+        _, final_url, text = self.request(
+            "GET", url, params=params, headers=headers, follow_redirects=follow_redirects
+        )
         return final_url, text
 
     def get_json(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> Any:
