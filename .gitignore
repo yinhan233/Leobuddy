@@ -21,6 +21,15 @@ reverse/findings/private/
 # ===== IDE 配置 =====
 .idea/
 
+# ===== 演示文稿（PPT）产物 =====
+presentation/
+*.ppt
+*.pptx
+*.pps
+*.ppsx
+*.pot
+*.potx
+
 # ===== 上传缓存 =====
 .uploads/
 
