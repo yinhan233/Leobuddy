@@ -8,19 +8,20 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.config import DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, settings
 from app.core.crypto import decrypt_secret, encrypt_secret, mask_api_key
-from app.core.security import get_current_user
+from app.core.security import get_current_user, get_optional_user
 from app.db.database import get_db
 from app.db.models import User, UserLLMConfig
+from app.services.llm_client import call_chat_completion, guest_deepseek_config, is_deepseek_api, model_error_message
 
 router = APIRouter(prefix="/api/settings", tags=["User LLM Settings (BYOK)"])
 
 
 class LLMSettingsUpdateRequest(BaseModel):
     provider_name: str = Field(default="deepseek", max_length=50)
-    base_url: str = Field(default="https://api.deepseek.com/v1", min_length=8, max_length=255)
-    model_name: str = Field(default="deepseek-chat", min_length=1, max_length=100)
+    base_url: str = Field(default=DEEPSEEK_BASE_URL, min_length=8, max_length=255)
+    model_name: str = Field(default=DEEPSEEK_MODEL, min_length=1, max_length=100)
     vlm_model: str | None = Field(default=None, max_length=100)
     api_key: str | None = Field(default=None, min_length=6, max_length=256)
     is_active: bool = True
@@ -52,7 +53,7 @@ def resolve_effective_llm_config(user: User, db: Session) -> dict[str, Any]:
             }
     return {
         "source": "system_default" if settings.llm_api_key else "local_fallback",
-        "provider_name": "deepseek" if "deepseek" in settings.llm_base_url.lower() else "openai_compat",
+        "provider_name": "deepseek" if is_deepseek_api(settings.llm_base_url) else "openai_compat",
         "base_url": settings.llm_base_url.rstrip("/"),
         "model_name": settings.llm_model,
         "vlm_model": None,
@@ -81,7 +82,7 @@ def get_llm_settings(
     return {
         "configured_by_user": False,
         "is_active": False,
-        "provider_name": "deepseek" if "deepseek" in settings.llm_base_url.lower() else "openai_compat",
+        "provider_name": "deepseek" if is_deepseek_api(settings.llm_base_url) else "openai_compat",
         "base_url": settings.llm_base_url,
         "model_name": settings.llm_model,
         "vlm_model": None,
@@ -147,56 +148,50 @@ def delete_llm_settings(
 @router.post("/llm/test")
 async def test_llm_settings(
     req: LLMSettingsTestRequest = LLMSettingsTestRequest(),
-    user: User = Depends(get_current_user),
+    user: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """一键测试 OpenAI 兼容模型网关连通性与 API Key 有效性。"""
-    effective = resolve_effective_llm_config(user, db)
-    base_url = (req.base_url or effective["base_url"]).strip().rstrip("/")
-    model_name = (req.model_name or effective["model_name"]).strip()
     api_key = (req.api_key or "").strip()
-    if not api_key:
-        saved = db.query(UserLLMConfig).filter(UserLLMConfig.user_id == user.user_id).first()
-        if req.base_url and saved and base_url == saved.base_url:
-            api_key = decrypt_secret(saved.api_key_encrypted)
-        elif not req.base_url:
-            api_key = effective["api_key"]
+    if user is None:
+        try:
+            base_url, model_name, api_key = guest_deepseek_config(
+                req.base_url, (req.model_name or DEEPSEEK_MODEL).strip(), api_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        effective = resolve_effective_llm_config(user, db)
+        base_url = (req.base_url or effective["base_url"]).strip().rstrip("/")
+        model_name = (req.model_name or effective["model_name"]).strip()
+        if not api_key:
+            saved = db.query(UserLLMConfig).filter(UserLLMConfig.user_id == user.user_id).first()
+            if req.base_url and saved and base_url == saved.base_url:
+                api_key = decrypt_secret(saved.api_key_encrypted)
+            elif not req.base_url:
+                api_key = effective["api_key"]
 
     if not api_key:
         raise HTTPException(status_code=400, detail="请先填入有效的 API Key 再测试连通性")
 
     t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model_name,
-                    "messages": [{"role": "user", "content": "请回复 OK"}],
-                    "max_tokens": 12,
-                    "temperature": 0,
-                },
-            )
-            latency_ms = round((time.perf_counter() - t0) * 1000)
-            if resp.status_code == 401:
-                return {"ok": False, "status_code": 401, "latency_ms": latency_ms, "message": "API Key 无效或未授权"}
-            if resp.status_code >= 400:
-                return {
-                    "ok": False,
-                    "status_code": resp.status_code,
-                    "latency_ms": latency_ms,
-                    "message": f"网关返回异常: {resp.text[:180]}",
-                }
-            data = resp.json()
-            reply = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content", "")
-            return {
-                "ok": True,
-                "status_code": resp.status_code,
-                "latency_ms": latency_ms,
-                "model": model_name,
-                "reply_preview": str(reply).strip()[:60],
-            }
-    except Exception as exc:
-        latency_ms = round((time.perf_counter() - t0) * 1000)
-        return {"ok": False, "status_code": 0, "latency_ms": latency_ms, "message": f"连接失败: {exc}"}
+        data = await call_chat_completion(
+            base_url, api_key, model_name, [{"role": "user", "content": "请回复 OK"}],
+            timeout=15.0, max_tokens=32,
+        )
+        reply = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content")
+        if isinstance(reply, str) and reply.strip():
+            return {"ok": True, "status_code": 200, "latency_ms": round((time.perf_counter() - t0) * 1000),
+                    "model": model_name, "reply_preview": reply.strip()[:60]}
+        status = 502
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+    except httpx.InvalidURL:
+        return {"ok": False, "status_code": 0, "message": "模型 API 地址或后端代理配置无效。"}
+    except httpx.TimeoutException:
+        return {"ok": False, "status_code": 0, "message": "连接模型服务超时，请稍后重试。"}
+    except (httpx.RequestError, ValueError, TypeError, AttributeError):
+        status = 0
+    return {"ok": False, "status_code": status, "latency_ms": round((time.perf_counter() - t0) * 1000),
+            "message": model_error_message(status)}

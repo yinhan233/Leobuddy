@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.config import DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 from app.db.database import Base
 
 
@@ -174,8 +175,8 @@ class UserLLMConfig(Base):
         Integer, ForeignKey("users.user_id", ondelete="CASCADE"), unique=True, nullable=False
     )
     provider_name: Mapped[str] = mapped_column(String(50), nullable=False, default="deepseek")
-    base_url: Mapped[str] = mapped_column(String(255), nullable=False, default="https://api.deepseek.com/v1")
-    model_name: Mapped[str] = mapped_column(String(100), nullable=False, default="deepseek-chat")
+    base_url: Mapped[str] = mapped_column(String(255), nullable=False, default=DEEPSEEK_BASE_URL)
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False, default=DEEPSEEK_MODEL)
     vlm_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     api_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

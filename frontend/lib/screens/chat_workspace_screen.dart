@@ -118,7 +118,6 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
 
   void _sendMessage() {
     ref.read(chatWorkspaceProvider.notifier).sendCurrent();
-    if (ref.read(accountApiProvider) == null) _draftController.clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scrollController.hasClients) {
         _scrollController.animateTo(
@@ -233,24 +232,21 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
       chatWorkspaceProvider.select((state) => state.selectedConversationId),
       (previous, next) => _syncConversation(next),
     );
-    if (ref.watch(accountApiProvider) != null) {
-      ref.listen(
-          chatWorkspaceProvider
-              .select((state) => state.selectedConversation.draft),
-          (_, next) => _syncDraft(next));
-      ref.listen(
-          chatWorkspaceProvider
-              .select((state) => state.selectedConversation.messages), (_, __) {
-        if (!_scrollController.hasClients) return;
-        if (_scrollController.position.extentAfter > 160) return;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scrollController.hasClients) {
-            _scrollController
-                .jumpTo(_scrollController.position.maxScrollExtent);
-          }
-        });
+    ref.listen(
+        chatWorkspaceProvider
+            .select((state) => state.selectedConversation.draft),
+        (_, next) => _syncDraft(next));
+    ref.listen(
+        chatWorkspaceProvider
+            .select((state) => state.selectedConversation.messages), (_, __) {
+      if (!_scrollController.hasClients) return;
+      if (_scrollController.position.extentAfter > 160) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        }
       });
-    }
+    });
     final state = ref.watch(chatWorkspaceProvider);
     final conversation = state.selectedConversation;
     if (widget.wideLayout) {

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/api_client.dart';
 import '../../core/auth_state.dart';
+import '../../core/demo_model_state.dart';
 import '../../core/memory_state.dart';
 
 enum ChatMessageKind { user, assistantText, policyDemo }
@@ -426,14 +427,19 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
 
   Future<void> sendCurrent() async {
     final selected = state.selectedConversation;
+    if (state.sendingId != null || !selected.loaded) return;
     final text = selected.draft.trim();
     if (text.isEmpty && selected.pendingAttachments.isEmpty) {
       return;
     }
     final api = ref.read(accountApiProvider);
     if (api != null) {
-      if (state.sendingId != null || !selected.loaded) return;
       await _sendRemote(api, selected, text);
+      return;
+    }
+    final demo = ref.read(demoModelProvider);
+    if (demo != null) {
+      await _sendDemo(demo, selected, text);
       return;
     }
     final messages = [
@@ -457,6 +463,64 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
         pendingAttachments: const [],
       ),
     );
+  }
+
+  Future<void> _sendDemo(DemoModelConfig config, ChatConversation conversation,
+      String text) async {
+    if (conversation.pendingAttachments.isNotEmpty) {
+      state = state.copyWith(error: '演示模式的在线对话支持文本。移除附件后即可发送。');
+      return;
+    }
+    final session = ref.read(authSessionProvider);
+    final id = conversation.id;
+    final previousMessages = conversation.messages.reversed
+        .where((message) =>
+            message.text.isNotEmpty &&
+            message.kind != ChatMessageKind.policyDemo)
+        .take(10)
+        .toList()
+        .reversed;
+    state = state.copyWith(sendingId: id, clearError: true);
+    try {
+      final response = await ref.read(guestApiProvider).post('/api/chat/demo', {
+        'api_key': config.apiKey,
+        'model_name': config.model,
+        'prompt': text,
+        'history': [
+          for (final message in previousMessages)
+            {
+              'role':
+                  message.kind == ChatMessageKind.user ? 'user' : 'assistant',
+              'content': String.fromCharCodes(message.text.runes.take(4000)),
+            },
+        ],
+      });
+      if (!identical(ref.read(authSessionProvider), session)) return;
+      _changeConversation(
+          id,
+          (current) => current.copyWith(
+                draft: current.draft == conversation.draft ? '' : current.draft,
+                messages: [
+                  ...current.messages,
+                  ChatMessage(
+                      id: _nextId('message'),
+                      kind: ChatMessageKind.user,
+                      text: text),
+                  ChatMessage(
+                      id: _nextId('message'),
+                      kind: ChatMessageKind.assistantText,
+                      text: response['reply'] as String),
+                ],
+              ));
+    } catch (error) {
+      if (identical(ref.read(authSessionProvider), session)) {
+        state = state.copyWith(error: apiErrorMessage(error));
+      }
+    } finally {
+      if (identical(ref.read(authSessionProvider), session)) {
+        state = state.copyWith(finishSending: true);
+      }
+    }
   }
 
   http.MultipartFile _multipart(String field, String name, Uint8List bytes) =>

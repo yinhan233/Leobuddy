@@ -16,7 +16,8 @@ const _visibilityButton = Key('password-visibility-button');
 const _loginButton = Key('login-submit-button');
 const _demoButton = Key('demo-login-button');
 
-Future<void> _pumpLogin(WidgetTester tester) async {
+Future<void> _pumpLogin(WidgetTester tester,
+    {List<http.Request>? requests}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -24,6 +25,7 @@ Future<void> _pumpLogin(WidgetTester tester) async {
   await tester.pumpWidget(ProviderScope(
     overrides: [
       httpClientProvider.overrideWithValue(() => MockClient((request) async {
+            requests?.add(request);
             final body = switch (request.url.path) {
               '/api/hzau/login-init' => {
                   'session_id': 'fixture',
@@ -39,6 +41,8 @@ Future<void> _pumpLogin(WidgetTester tester) async {
                 },
               '/api/chat/sessions' => {'sessions': []},
               '/api/kb/documents' => {'documents': []},
+              '/api/settings/llm/test' => {'ok': true, 'latency_ms': 20},
+              '/api/chat/demo' => {'reply': 'DeepSeek 测试回复'},
               _ => <String, dynamic>{},
             };
             return http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
@@ -64,6 +68,42 @@ void _expectWorkspace() {
 }
 
 void main() {
+  testWidgets('demo settings test and use a DeepSeek key without campus login',
+      (tester) async {
+    final requests = <http.Request>[];
+    await _pumpLogin(tester, requests: requests);
+    await tester.ensureVisible(find.byKey(_demoButton));
+    await tester.tap(find.byKey(_demoButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-model')));
+    await tester.pumpAndSettle();
+    expect(find.text('DeepSeek · deepseek-flash'), findsOneWidget);
+    expect(find.text('API 地址'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'sk-demo-fixture');
+    await tester.tap(find.text('测试连接'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('连接成功'), findsOneWidget);
+    await tester.tap(find.text('保存配置'));
+    await tester.pumpAndSettle();
+    expect(find.text('模型配置已保存。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('nav-chat')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('chat-draft-field')), '演示问题');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send-message-button')));
+    await tester.pumpAndSettle();
+    expect(requests.map((request) => request.url.path), [
+      '/api/settings/llm/test',
+      '/api/chat/demo',
+    ]);
+    for (final request in requests) {
+      expect(request.headers['authorization'], isNull);
+      expect(jsonDecode(request.body)['api_key'], 'sk-demo-fixture');
+    }
+  });
+
   testWidgets('empty student id is rejected and focused', (tester) async {
     await _pumpLogin(tester);
     await tester.enterText(find.byKey(_passwordField), '123456');

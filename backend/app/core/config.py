@@ -6,6 +6,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = BACKEND_ROOT / "data"
 UPLOAD_DIR = BACKEND_ROOT / "uploads"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+DEEPSEEK_MODEL = "deepseek-flash"
+DEEPSEEK_MODELS = (DEEPSEEK_MODEL, "deepseek-v4-pro")
 
 
 class Settings(BaseSettings):
@@ -27,9 +30,9 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(DATA_DIR / 'leobuddy.db').as_posix()}"
 
     # 通用 OpenAI 兼容模型接口配置
-    llm_base_url: str = "https://api.openai.com/v1"
+    llm_base_url: str = DEEPSEEK_BASE_URL
     llm_api_key: str = ""
-    llm_model: str = "gpt-4o-mini"
+    llm_model: str = DEEPSEEK_MODEL
     llm_timeout_seconds: float = 60.0
 
     # MCP 工具服务桥接配置

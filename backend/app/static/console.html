@@ -141,11 +141,11 @@
       </div>
       <div class="field">
         <label>Base URL</label>
-        <input id="cfgBaseUrl" type="text" value="https://api.deepseek.com/v1" />
+        <input id="cfgBaseUrl" type="text" value="https://api.deepseek.com" />
       </div>
       <div class="field">
         <label>模型名称（Model Name）</label>
-        <input id="cfgModel" type="text" value="deepseek-chat" />
+        <input id="cfgModel" type="text" value="deepseek-flash" />
       </div>
       <div class="field">
         <label>API Key（留空测试则使用当前生效配置）</label>
@@ -178,8 +178,8 @@
       document.getElementById("llmStatus").innerHTML =
         `当前模型：<span class="ok">${data.model_name}</span>（来源: ${data.effective_source}，Key: ${data.api_key_masked || "未配置"}）`;
       document.getElementById("cfgProvider").value = data.provider_name || "deepseek";
-      document.getElementById("cfgBaseUrl").value = data.base_url || "https://api.deepseek.com/v1";
-      document.getElementById("cfgModel").value = data.model_name || "deepseek-chat";
+      document.getElementById("cfgBaseUrl").value = data.base_url || "https://api.deepseek.com";
+      document.getElementById("cfgModel").value = data.model_name || "deepseek-flash";
     }
 
     async function realHzauLogin() {

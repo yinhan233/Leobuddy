@@ -9,15 +9,15 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, TypedDict
 
-import httpx
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
 from app.agent.memory_worker import campus_time, describe_memories, recall_memories
 from app.api.settings import resolve_effective_llm_config
-from app.core.config import UPLOAD_DIR, settings
+from app.core.config import DEEPSEEK_MODEL, UPLOAD_DIR
 from app.db.models import ChatMessage, Memory, User
 from app.mcp_client.bridge import mcp_bridge
+from app.services.llm_client import call_chat_completion
 
 _POLICY_KEYWORDS: tuple[str, ...] = (
     "缓考",
@@ -67,7 +67,7 @@ class AgentGraphState(TypedDict, total=False):
 
 def _is_vision_capable(model_name: str) -> bool:
     lowered = (model_name or "").lower()
-    return any(hint in lowered for hint in _VISION_MODEL_HINTS)
+    return lowered == DEEPSEEK_MODEL or any(hint in lowered for hint in _VISION_MODEL_HINTS)
 
 
 def _build_system_prompt(user: User, memories: list[Memory]) -> str:
@@ -89,31 +89,6 @@ def _build_system_prompt(user: User, memories: list[Memory]) -> str:
         f"   根据实际查询结果回答。账号会话失效、连接失败或查询无记录时，直接报告该状态。\n"
         f"4. 当前个人偏好以有效记忆和用户本轮明确表达为准，历史消息里的偏好只作为历史信息。"
     )
-
-
-async def _call_openai_compat(
-    base_url: str,
-    api_key: str,
-    model_name: str,
-    messages: list[dict[str, Any]],
-    tools: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    url = base_url.rstrip("/") + "/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-    payload: dict[str, Any] = {
-        "model": model_name,
-        "messages": messages,
-        "temperature": 0.2,
-    }
-    if tools:
-        payload["tools"] = tools
-    async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
-        return resp.json()
 
 
 def _format_rag_summary(res: dict[str, Any]) -> str:
@@ -487,7 +462,7 @@ class LeoBuddyGraph:
             messages = list(state.get("messages") or [])
             max_steps = state.get("max_steps", 4)
             try:
-                data = await _call_openai_compat(
+                data = await call_chat_completion(
                     base_url=llm_cfg["base_url"],
                     api_key=llm_cfg["api_key"],
                     model_name=active_model,
@@ -500,7 +475,7 @@ class LeoBuddyGraph:
                 if tool_calls:
                     new_messages = [*messages, msg]
                     if step >= max_steps:
-                        summary_data = await _call_openai_compat(
+                        summary_data = await call_chat_completion(
                             base_url=llm_cfg["base_url"],
                             api_key=llm_cfg["api_key"],
                             model_name=active_model,

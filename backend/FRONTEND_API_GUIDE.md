@@ -32,10 +32,13 @@
 | `/api/settings/llm/test` | `POST` | 一键测活连通性，返回 `{"ok": true, "latency_ms": 980, "reply_preview": "OK"}` |
 | `/api/settings/llm` | `DELETE` | 清除自定义配置，回退默认配置 |
 
+默认提供 DeepSeek `deepseek-flash`。演示模式可直接向 `/api/settings/llm/test` 提交自己的 DeepSeek API Key 测试连接。演示配置由客户端保留在本次会话中。
+
 ---
 
 ## 3. AI 流式对话（Tab 1 · Flutter `ByteStream` SSE）
 
+- **演示文字对话**：`POST /api/chat/demo`，提交 `api_key`、`model_name`、`prompt`，并可附带最近 10 条 `history`。返回 `reply` 和 `model`。
 - **流式对话**：`POST /api/chat/stream`
   - 请求体：`{"session_id": "可选UUID", "prompt": "用户问题", "image_id": "可选图片ID"}`
   - 响应头：`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`、`X-Session-Id: <uuid>`
@@ -46,7 +49,7 @@
     4. `event: token` → `{"text": "增量回答文本"}`
     5. `event: memory_updated` → `{"count": 1, "category": "GOAL" | "HABIT" | "PROFILE", "items": [...]}`
     6. `event: error` → `{"message": "..."}`
-    7. `event: done` → `{"status": "ok", "model": "deepseek-chat", "source": "..."}`
+    7. `event: done` → `{"status": "ok", "model": "deepseek-flash", "source": "..."}`
 - **会话管理**：
   - `GET /api/chat/sessions?limit=20`
   - `GET /api/chat/sessions/{session_id}/messages`

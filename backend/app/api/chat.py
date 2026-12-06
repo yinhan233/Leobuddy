@@ -2,23 +2,71 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.agent.orchestrator import stream_agent_reply
-from app.core.config import UPLOAD_DIR
+from app.core.config import DEEPSEEK_MODEL, UPLOAD_DIR
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.db.models import ChatMessage, ChatSession, User
 from app.schemas.dto import ChatStreamRequest
+from app.services.llm_client import call_chat_completion, guest_deepseek_config, model_error_message
 
 router = APIRouter(prefix="/api/chat", tags=["Chat & SSE"])
 
 ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_IMG_BYTES = 10 * 1024 * 1024
+
+
+class DemoChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class DemoChatRequest(BaseModel):
+    api_key: str = Field(repr=False)
+    model_name: str = DEEPSEEK_MODEL
+    prompt: str = Field(min_length=1, max_length=4000)
+    history: list[DemoChatMessage] = Field(default_factory=list, max_length=10)
+
+
+@router.post("/demo")
+async def demo_chat(req: DemoChatRequest) -> dict[str, str]:
+    try:
+        gateway, model, key = guest_deepseek_config(None, req.model_name, req.api_key.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    messages = [
+        {"role": "system", "content": (
+            "你是 LeoBuddy 狮搭的校园助手，当前为演示模式。可以帮助解释问题和整理用户输入。"
+            "当前无法查询本人校园数据或执行后台操作。需要查询个人记录时，引导用户登录校园账号。"
+            "校规以校方公布的文件为准，避免编造条文、来源或个人记录。"
+        )},
+        *(message.model_dump() for message in req.history),
+        {"role": "user", "content": req.prompt},
+    ]
+    try:
+        data = await call_chat_completion(gateway, key, model, messages, max_tokens=1500)
+        reply = data["choices"][0]["message"]["content"]
+        if isinstance(reply, str) and reply.strip():
+            return {"reply": reply.strip(), "model": model}
+    except httpx.HTTPStatusError as exc:
+        provider_status = exc.response.status_code
+        # Reserve HTTP 401 for app authentication. This request uses a model key.
+        status = 400 if provider_status in {400, 401, 402, 403, 404} else 502
+        raise HTTPException(status_code=status, detail=model_error_message(provider_status)) from exc
+    except httpx.InvalidURL as exc:
+        raise HTTPException(status_code=502, detail="后端代理配置无效。") from exc
+    except (httpx.RequestError, ValueError, TypeError, KeyError, IndexError):
+        pass
+    raise HTTPException(status_code=502, detail="暂时未收到 DeepSeek 的回复，请稍后重试。")
 
 
 @router.post("/stream")
