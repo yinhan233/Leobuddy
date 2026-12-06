@@ -101,6 +101,24 @@ def get_session_messages(
     }
 
 
+@router.delete("/sessions/{session_id}")
+def delete_session(
+    session_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    session = (
+        db.query(ChatSession)
+        .filter(ChatSession.session_id == session_id, ChatSession.user_id == user.user_id)
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="对话会话不存在")
+    db.delete(session)
+    db.commit()
+    return {"deleted": True, "session_id": session_id}
+
+
 @router.get("/sessions")
 def list_sessions(
     limit: int = Query(default=20, ge=1, le=100),

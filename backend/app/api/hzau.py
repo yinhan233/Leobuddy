@@ -96,6 +96,7 @@ async def hzau_login_sync(
 
     return {
         "session_id": res["session_id"],
+        "hzau_session_id": res["session_id"],
         "user_name": res["user_name"],
         "org_name": res["org_name"],
         "week_range": res["week_range"],

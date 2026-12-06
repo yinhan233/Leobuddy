@@ -9,7 +9,10 @@ from typing import Any, Literal
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
+from app.core.config import BACKEND_ROOT
 from app.db.models import KBDocument
+
+PUBLIC_KB_DIR = BACKEND_ROOT / "public_kb"
 
 PUBLIC_HZAU_RULES: list[dict[str, str]] = [
     {
@@ -247,13 +250,49 @@ def _format_snippet(text: str, max_chars: int = 360) -> str:
     return collapsed[: max_chars - 3].rstrip() + "..."
 
 
+def _load_public_kb_entries() -> list[dict[str, str]]:
+    """从 backend/public_kb/*.md|*.txt 目录自动加载公共校规语料，目录为空时回退内置规则。"""
+    if not PUBLIC_KB_DIR.is_dir():
+        return list(PUBLIC_HZAU_RULES)
+
+    entries: list[dict[str, str]] = []
+    for path in sorted(PUBLIC_KB_DIR.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in (".md", ".txt"):
+            continue
+        raw = extract_document_text(path).strip()
+        if not raw:
+            continue
+        doc_title = path.stem
+        current_sec = "正文"
+        buf: list[str] = []
+
+        def _flush() -> None:
+            body = "\n".join(buf).strip()
+            if body:
+                entries.append({"doc_title": doc_title, "page_or_sec": current_sec, "text": body})
+
+        for line in raw.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("# ") and not stripped.startswith("## "):
+                doc_title = stripped[2:].strip() or doc_title
+            elif stripped.startswith("## "):
+                _flush()
+                buf = []
+                current_sec = stripped[3:].strip() or "章节"
+            else:
+                buf.append(line)
+        _flush()
+
+    return entries if entries else list(PUBLIC_HZAU_RULES)
+
+
 def search_dual_layer_kb(
     user_id: int,
     query: str,
     db: Session,
     include_private: bool = True,
     top_k: int = 4,
-    min_score: float = 0.25,
+    min_score: float = 0.30,
 ) -> dict[str, Any]:
     """在公共校规层与当前用户私有文档层执行双层检索并返回引用溯源。"""
     clean_query = (query or "").strip()
@@ -268,6 +307,7 @@ def search_dual_layer_kb(
     if not q_bigrams and not q_alnum:
         return {"low_confidence": True, "citations": []}
 
+    public_entries = _load_public_kb_entries()
     candidates: list[_CandidateChunk] = [
         _build_candidate(
             doc_title=rule["doc_title"],
@@ -275,7 +315,7 @@ def search_dual_layer_kb(
             text=rule["text"],
             source_type="PUBLIC",
         )
-        for rule in PUBLIC_HZAU_RULES
+        for rule in public_entries
     ]
 
     if include_private and user_id is not None:

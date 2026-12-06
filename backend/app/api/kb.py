@@ -145,3 +145,27 @@ def search_kb(
         include_private=include_private,
         top_k=top_k,
     )
+
+
+@router.delete("/documents/{doc_id}")
+def delete_kb_document(
+    doc_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    doc = (
+        db.query(KBDocument)
+        .filter(KBDocument.doc_id == doc_id, KBDocument.user_id == user.user_id)
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="私有知识文档不存在")
+    file_path = Path(doc.file_path)
+    db.delete(doc)
+    db.commit()
+    try:
+        if file_path.exists():
+            file_path.unlink()
+    except OSError:
+        pass
+    return {"deleted": True, "doc_id": doc_id}
