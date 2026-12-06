@@ -1,10 +1,9 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
-
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/apple_motion.dart';
 import '../features/chat/chat_message_widgets.dart';
 import '../features/chat/chat_state.dart';
 
@@ -383,32 +382,49 @@ class _ConversationHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 56,
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          if (narrow)
-            IconButton(
-              key: const Key('chat-drawer-button'),
-              onPressed: onOpenDrawer,
-              tooltip: '打开会话列表',
-              icon: const Icon(LucideIcons.menu, size: 18),
-            )
-          else
-            const SizedBox(width: AppSpacing.lg),
-          Expanded(
-            child: Text(
-              title,
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.label,
+    return AppleGlassSurface(
+      border: const Border(bottom: BorderSide(color: AppColors.border)),
+      child: SizedBox(
+        height: 60,
+        child: Row(
+          children: [
+            if (narrow)
+              IconButton(
+                key: const Key('chat-drawer-button'),
+                onPressed: onOpenDrawer,
+                tooltip: '打开会话列表',
+                icon: const Icon(AppIcons.menu, size: 20),
+              )
+            else
+              const SizedBox(width: AppSpacing.lg),
+            Expanded(
+              child: Text(
+                title,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.title,
+              ),
             ),
-          ),
-          if (!narrow) const Text('本地演示', style: AppTextStyles.caption),
-          const SizedBox(width: AppSpacing.md),
-        ],
+            if (!narrow)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.brandSubtle,
+                  borderRadius: AppRadius.pillBorder,
+                ),
+                child: Text(
+                  '本地演示',
+                  style: AppTextStyles.caption.copyWith(
+                    color: AppColors.brand,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            const SizedBox(width: AppSpacing.md),
+          ],
+        ),
       ),
     );
   }
@@ -438,16 +454,22 @@ class _ConversationSidebar extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(AppSpacing.md),
         children: [
-          SizedBox(
-            height: 40,
-            child: OutlinedButton.icon(
-              key: const Key('new-conversation-button'),
-              onPressed: onCreateConversation,
-              icon: const Icon(LucideIcons.plus, size: 18),
-              label: const Text('新建对话'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.brand,
-                side: const BorderSide(color: AppColors.brandBorder),
+          AppleSpringPress(
+            child: SizedBox(
+              height: 44,
+              child: OutlinedButton.icon(
+                key: const Key('new-conversation-button'),
+                onPressed: onCreateConversation,
+                icon: const Icon(AppIcons.plus, size: 20),
+                label: const Text('新建对话'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.brand,
+                  backgroundColor: AppColors.surface,
+                  side: const BorderSide(color: AppColors.brandBorder),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: AppRadius.controlBorder,
+                  ),
+                ),
               ),
             ),
           ),
@@ -456,28 +478,53 @@ class _ConversationSidebar extends ConsumerWidget {
           const SizedBox(height: AppSpacing.xs),
           for (final conversation in state.conversations)
             Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
-              child: Material(
-                color: conversation.id == state.selectedConversationId
-                    ? AppColors.subtle
-                    : AppColors.sidebar,
-                borderRadius: AppRadius.controlBorder,
-                child: Semantics(
-                  button: true,
-                  selected: conversation.id == state.selectedConversationId,
-                  child: InkWell(
-                    key: Key('conversation-${conversation.id}'),
-                    onTap: () => onSelectConversation(conversation.id),
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: AppleSpringPress(
+                child: AnimatedContainer(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.fluidCurve,
+                  decoration: BoxDecoration(
+                    color: conversation.id == state.selectedConversationId
+                        ? AppColors.surface
+                        : Colors.transparent,
+                    border: conversation.id == state.selectedConversationId
+                        ? Border.all(color: AppColors.brandBorder)
+                        : null,
                     borderRadius: AppRadius.controlBorder,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      padding: const EdgeInsets.all(AppSpacing.sm),
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        conversation.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.body,
+                    boxShadow: conversation.id == state.selectedConversationId
+                        ? AppShadows.card
+                        : null,
+                  ),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    borderRadius: AppRadius.controlBorder,
+                    child: Semantics(
+                      button: true,
+                      selected: conversation.id == state.selectedConversationId,
+                      child: InkWell(
+                        key: Key('conversation-${conversation.id}'),
+                        onTap: () => onSelectConversation(conversation.id),
+                        borderRadius: AppRadius.controlBorder,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          padding: const EdgeInsets.all(AppSpacing.sm),
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            conversation.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.body.copyWith(
+                              fontWeight:
+                                  conversation.id == state.selectedConversationId
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                              color:
+                                  conversation.id == state.selectedConversationId
+                                      ? AppColors.brand
+                                      : AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -562,12 +609,16 @@ class _ChatInputDock extends StatelessWidget {
       children: [
         Container(
           key: const Key('chat-input-dock'),
-          constraints: const BoxConstraints(minHeight: 64),
-          padding: const EdgeInsets.all(AppSpacing.xs),
+          constraints: const BoxConstraints(minHeight: 68),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
           decoration: BoxDecoration(
-            color: AppColors.canvas,
+            color: AppColors.surface,
             border: Border.all(color: AppColors.border),
-            borderRadius: AppRadius.containerBorder,
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: AppShadows.card,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -602,7 +653,7 @@ class _ChatInputDock extends StatelessWidget {
                                   onRemoveAttachment(attachment.id);
                                 },
                                 tooltip: '移除 ${attachment.name}',
-                                icon: const Icon(LucideIcons.x, size: 14),
+                                icon: const Icon(AppIcons.x, size: 16),
                               ),
                             ],
                           ),
@@ -643,27 +694,30 @@ class _ChatInputDock extends StatelessWidget {
                   );
                   final imageButton = _DockIconButton(
                     key: const Key('pick-image-button'),
-                    icon: LucideIcons.image,
+                    icon: AppIcons.image,
                     tooltip: '上传通知图片',
                     onPressed: pickingFile ? null : onPickImage,
                   );
                   final documentButton = _DockIconButton(
                     key: const Key('pick-document-button'),
-                    icon: LucideIcons.paperclip,
+                    icon: AppIcons.paperclip,
                     tooltip: '添加 PDF 或 MD 文档',
                     onPressed: pickingFile ? null : onPickDocument,
                   );
-                  final sendButton = IconButton(
-                    key: const Key('send-message-button'),
-                    onPressed: canSend ? onSend : null,
-                    tooltip: '发送',
-                    style: IconButton.styleFrom(
-                      foregroundColor: AppColors.canvas,
-                      backgroundColor: AppColors.brand,
-                      disabledForegroundColor: AppColors.textMuted,
-                      disabledBackgroundColor: AppColors.subtle,
+                  final sendButton = AppleSpringPress(
+                    child: IconButton(
+                      key: const Key('send-message-button'),
+                      onPressed: canSend ? onSend : null,
+                      tooltip: '发送',
+                      style: IconButton.styleFrom(
+                        foregroundColor: AppColors.surface,
+                        backgroundColor: AppColors.brand,
+                        disabledForegroundColor: AppColors.textMuted,
+                        disabledBackgroundColor: AppColors.subtle,
+                        shape: const CircleBorder(),
+                      ),
+                      icon: const Icon(AppIcons.send, size: 20),
                     ),
-                    icon: const Icon(LucideIcons.send, size: 18),
                   );
                   if (constraints.maxWidth < 360) {
                     return Column(
@@ -734,7 +788,7 @@ class _DockIconButton extends StatelessWidget {
     return IconButton(
       onPressed: onPressed,
       tooltip: tooltip,
-      icon: Icon(icon, size: 18),
+      icon: Icon(icon, size: 20),
     );
   }
 }

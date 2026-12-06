@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../core/memory_state.dart';
 import '../../core/schedule_state.dart';
 import '../../core/shell_tab.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/apple_motion.dart';
 import 'chat_state.dart';
 
 class ChatMessageView extends StatelessWidget {
@@ -44,8 +44,9 @@ class _UserMessage extends StatelessWidget {
                 vertical: AppSpacing.sm,
               ),
               decoration: BoxDecoration(
-                color: AppColors.subtle,
-                borderRadius: AppRadius.containerBorder,
+                color: AppColors.brandSubtle,
+                border: Border.all(color: AppColors.brandBorder),
+                borderRadius: BorderRadius.circular(20),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,9 +198,9 @@ class ToolDisclosure extends ConsumerWidget {
                   const Padding(
                     padding: EdgeInsets.only(top: AppSpacing.xxs),
                     child: Icon(
-                      LucideIcons.terminal,
-                      size: 14,
-                      color: AppColors.textSecondary,
+                      AppIcons.terminal,
+                      size: 16,
+                      color: AppColors.brand,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
@@ -211,10 +212,15 @@ class ToolDisclosure extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  Icon(
-                    expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                    size: 18,
-                    color: AppColors.textMuted,
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0.0,
+                    duration: AppMotion.medium,
+                    curve: AppMotion.fluidCurve,
+                    child: const Icon(
+                      AppIcons.chevronDown,
+                      size: 20,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                 ],
               ),
@@ -222,8 +228,8 @@ class ToolDisclosure extends ConsumerWidget {
           ),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
+          duration: AppMotion.medium,
+          curve: AppMotion.fluidCurve,
           alignment: Alignment.topCenter,
           child: expanded
               ? Container(
@@ -340,35 +346,38 @@ class CitationPill extends StatelessWidget {
         child: Semantics(
           button: true,
           label: '《华中农业大学本科生手册》学籍管理第 28 条',
-          child: InkWell(
-            key: const Key('citation-pill'),
-            onTap: () => _showSources(context),
-            borderRadius: AppRadius.containerBorder,
-            child: Container(
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: AppColors.subtle,
-                border: Border.all(color: AppColors.border),
-                borderRadius: AppRadius.containerBorder,
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    LucideIcons.bookOpen,
-                    size: 14,
-                    color: AppColors.textSecondary,
-                  ),
-                  SizedBox(width: AppSpacing.xs),
-                  Flexible(
-                    child: Text(
-                      '《华中农业大学本科生手册》学籍管理第 28 条',
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.caption,
+          child: AppleSpringPress(
+            child: InkWell(
+              key: const Key('citation-pill'),
+              onTap: () => _showSources(context),
+              borderRadius: AppRadius.pillBorder,
+              child: Container(
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border.all(color: AppColors.brandBorder),
+                  borderRadius: AppRadius.pillBorder,
+                  boxShadow: AppShadows.card,
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      AppIcons.bookOpen,
+                      size: 16,
+                      color: AppColors.brand,
                     ),
-                  ),
-                ],
+                    SizedBox(width: AppSpacing.xs),
+                    Flexible(
+                      child: Text(
+                        '《华中农业大学本科生手册》学籍管理第 28 条',
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.caption,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -501,8 +510,10 @@ class _SchedulePreviewCardState extends ConsumerState<SchedulePreviewCard> {
     return Container(
       key: const Key('schedule-preview'),
       decoration: BoxDecoration(
+        color: AppColors.surface,
         border: Border.all(color: AppColors.brandBorder),
         borderRadius: AppRadius.containerBorder,
+        boxShadow: AppShadows.card,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -755,9 +766,9 @@ class MemoryUpdateHint extends ConsumerWidget {
           child: Row(
             children: [
               Icon(
-                LucideIcons.check,
-                size: 14,
-                color: AppColors.textMuted,
+                AppIcons.check,
+                size: 16,
+                color: AppColors.mint,
               ),
               SizedBox(width: AppSpacing.xs),
               Expanded(

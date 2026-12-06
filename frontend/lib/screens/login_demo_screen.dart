@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 
 import '../core/auth_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/apple_motion.dart';
 
 class LoginDemoScreen extends ConsumerStatefulWidget {
   const LoginDemoScreen({super.key});
@@ -82,10 +82,10 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
     required bool hasError,
     Widget? suffixIcon,
   }) {
-    OutlineInputBorder border(Color color) {
+    OutlineInputBorder border(Color color, [double width = 1.2]) {
       return OutlineInputBorder(
         borderRadius: AppRadius.controlBorder,
-        borderSide: BorderSide(color: color),
+        borderSide: BorderSide(color: color, width: width),
       );
     }
 
@@ -97,12 +97,12 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
       hintStyle: AppTextStyles.body.copyWith(color: AppColors.textMuted),
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm,
+        vertical: 14,
       ),
       enabledBorder: border(
-        hasError ? AppColors.textSecondary : AppColors.border,
+        hasError ? AppColors.alert : AppColors.border,
       ),
-      focusedBorder: border(AppColors.brand),
+      focusedBorder: border(AppColors.brand, 1.8),
       suffixIcon: suffixIcon,
       suffixIconConstraints: const BoxConstraints.tightFor(
         width: 48,
@@ -112,12 +112,9 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
   }
 
   Widget _fieldLabel(String label) {
-    return SizedBox(
-      height: 20,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Text(label, style: AppTextStyles.label),
-      ),
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Text(label, style: AppTextStyles.label),
     );
   }
 
@@ -130,7 +127,7 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
           message,
           style: AppTextStyles.caption.copyWith(
             height: 1.5,
-            color: AppColors.textSecondary,
+            color: AppColors.alert,
           ),
         ),
       ),
@@ -143,21 +140,26 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
     final passwordError = _showValidationErrors ? _passwordError : null;
     final primaryButtonStyle =
         Theme.of(context).filledButtonTheme.style!.copyWith(
-              minimumSize: const WidgetStatePropertyAll(Size(48, 40)),
+              minimumSize: const WidgetStatePropertyAll(Size(48, 50)),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             );
     final demoButtonStyle = OutlinedButton.styleFrom(
       foregroundColor: AppColors.brand,
       backgroundColor: AppColors.brandSubtle,
-      minimumSize: const Size(48, 40),
+      minimumSize: const Size(48, 50),
       padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xs,
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
       ),
-      shape: RoundedRectangleBorder(borderRadius: AppRadius.controlBorder),
-      side: const BorderSide(color: AppColors.brandBorder),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      side: const BorderSide(color: AppColors.brandBorder, width: 1.2),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textStyle: AppTextStyles.body,
+      textStyle: AppTextStyles.label,
     ).copyWith(
       foregroundColor: WidgetStateProperty.resolveWith((states) {
         final emphasized = states.contains(WidgetState.hovered) ||
@@ -171,61 +173,82 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
             states.contains(WidgetState.focused);
         return emphasized ? AppColors.brandBorder : AppColors.brandSubtle;
       }),
-      side: WidgetStateProperty.resolveWith((states) {
-        final emphasized = states.contains(WidgetState.hovered) ||
-            states.contains(WidgetState.pressed) ||
-            states.contains(WidgetState.focused);
-        return BorderSide(
-          color: emphasized ? AppColors.brand : AppColors.brandBorder,
-        );
-      }),
-      overlayColor: const WidgetStatePropertyAll(AppColors.brandSubtle),
     );
 
     return Scaffold(
-      backgroundColor: AppColors.sidebar,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final minContentHeight = constraints.maxHeight > AppSpacing.xl
-                ? constraints.maxHeight - AppSpacing.xl
-                : 0.0;
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: minContentHeight),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 400),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: Card(
-                        key: const Key('login-card'),
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.xl),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFF0F6FF),
+              Color(0xFFF6F9FC),
+              Color(0xFFEEF4FF),
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final minContentHeight = constraints.maxHeight > AppSpacing.xl
+                  ? constraints.maxHeight - AppSpacing.xl
+                  : 0.0;
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: minContentHeight),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: AppleAppear(
+                        offsetY: 16,
+                        child: Container(
+                          key: const Key('login-card'),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(28),
+                            border: Border.all(
+                              color: AppColors.border,
+                              width: 1,
+                            ),
+                            boxShadow: AppShadows.card,
+                          ),
+                          padding: const EdgeInsets.all(AppSpacing.lg),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SizedBox(
-                                height: 24,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(
-                                      LucideIcons.sparkles,
-                                      size: 18,
-                                      color: AppColors.brand,
+                              Center(
+                                child: Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFF0071E3),
+                                        Color(0xFF38BDF8),
+                                      ],
                                     ),
-                                    const SizedBox(width: AppSpacing.xs),
-                                    Semantics(
-                                      header: true,
-                                      child: const Text(
-                                        'LeoBuddy 狮搭',
-                                        style: AppTextStyles.title,
-                                      ),
-                                    ),
-                                  ],
+                                    borderRadius: BorderRadius.circular(14),
+                                    boxShadow: AppShadows.floating,
+                                  ),
+                                  child: const Icon(
+                                    AppIcons.sparkles,
+                                    size: 22,
+                                    color: AppColors.surface,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              Semantics(
+                                header: true,
+                                child: const Text(
+                                  'LeoBuddy 狮小伴',
+                                  textAlign: TextAlign.center,
+                                  style: AppTextStyles.display,
                                 ),
                               ),
                               const SizedBox(height: AppSpacing.xs),
@@ -233,15 +256,14 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                                 '华中农业大学个人学习与日程智能体',
                                 textAlign: TextAlign.center,
                                 style: AppTextStyles.body.copyWith(
-                                  fontSize: 13,
-                                  color: AppColors.textMuted,
+                                  color: AppColors.textSecondary,
                                 ),
                               ),
                               const SizedBox(height: AppSpacing.lg),
                               _fieldLabel('华农学号'),
                               const SizedBox(height: AppSpacing.xs),
                               SizedBox(
-                                height: 48,
+                                height: 52,
                                 child: TextField(
                                   key: const Key('student-id-field'),
                                   controller: _studentIdController,
@@ -268,7 +290,7 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                               _fieldLabel('登录密码'),
                               const SizedBox(height: AppSpacing.xs),
                               SizedBox(
-                                height: 48,
+                                height: 52,
                                 child: TextField(
                                   key: const Key('password-field'),
                                   controller: _passwordController,
@@ -298,9 +320,9 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                                           _obscurePassword ? '显示密码' : '隐藏密码',
                                       icon: Icon(
                                         _obscurePassword
-                                            ? LucideIcons.eye
-                                            : LucideIcons.eyeOff,
-                                        size: 18,
+                                            ? AppIcons.eye
+                                            : AppIcons.eyeOff,
+                                        size: 20,
                                       ),
                                     ),
                                   ),
@@ -310,56 +332,58 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                               if (passwordError != null)
                                 _fieldError(passwordError),
                               const SizedBox(height: AppSpacing.lg),
-                              SizedBox(
-                                height: 40,
-                                child: FilledButton(
-                                  key: const Key('login-submit-button'),
-                                  style: primaryButtonStyle,
-                                  onPressed: _submit,
-                                  child: const Text('登录工作台'),
+                              AppleSpringPress(
+                                child: SizedBox(
+                                  height: 50,
+                                  child: FilledButton(
+                                    key: const Key('login-submit-button'),
+                                    style: primaryButtonStyle,
+                                    onPressed: _submit,
+                                    child: const Text('登录工作台'),
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: AppSpacing.lg),
-                              SizedBox(
-                                height: 18,
-                                child: Row(
-                                  children: [
-                                    const Expanded(child: Divider(height: 1)),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: AppSpacing.sm,
-                                      ),
-                                      child: Text(
-                                        '或演示模式',
-                                        style: AppTextStyles.caption.copyWith(
-                                          color: AppColors.textMuted,
-                                        ),
+                              const SizedBox(height: AppSpacing.md),
+                              Row(
+                                children: [
+                                  const Expanded(child: Divider(height: 1)),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.sm,
+                                    ),
+                                    child: Text(
+                                      '或演示模式',
+                                      style: AppTextStyles.caption.copyWith(
+                                        color: AppColors.textMuted,
                                       ),
                                     ),
-                                    const Expanded(child: Divider(height: 1)),
-                                  ],
-                                ),
+                                  ),
+                                  const Expanded(child: Divider(height: 1)),
+                                ],
                               ),
-                              const SizedBox(height: AppSpacing.lg),
-                              SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton(
-                                  key: const Key('demo-login-button'),
-                                  style: demoButtonStyle,
-                                  onPressed: _enterWorkspace,
-                                  child: const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(LucideIcons.zap, size: 18),
-                                      SizedBox(width: AppSpacing.xs),
-                                      Flexible(
-                                        child: Text(
-                                          '一键进入演示账号（信科院软工 24 级）',
-                                          textAlign: TextAlign.center,
+                              const SizedBox(height: AppSpacing.md),
+                              AppleSpringPress(
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton(
+                                    key: const Key('demo-login-button'),
+                                    style: demoButtonStyle,
+                                    onPressed: _enterWorkspace,
+                                    child: const Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(AppIcons.zap, size: 20),
+                                        SizedBox(width: AppSpacing.xs),
+                                        Flexible(
+                                          child: Text(
+                                            '一键进入演示账号（信科院软工 24 级）',
+                                            textAlign: TextAlign.center,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -379,9 +403,9 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                     ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

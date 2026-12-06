@@ -2,11 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
-
 import '../core/schedule_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/apple_motion.dart';
 import '../features/schedule/schedule_board_state.dart';
 import '../features/schedule/schedule_grid.dart';
 
@@ -272,7 +271,7 @@ class _WeekToolbar extends StatelessWidget {
                 key: const Key('previous-week'),
                 onPressed: canPrevious ? onPrevious : null,
                 tooltip: '上一周',
-                icon: const Icon(LucideIcons.chevronLeft, size: 18),
+                icon: const Icon(AppIcons.chevronLeft, size: 20),
               ),
               Expanded(
                 child: Text(
@@ -290,20 +289,20 @@ class _WeekToolbar extends StatelessWidget {
                 key: const Key('next-week'),
                 onPressed: canNext ? onNext : null,
                 tooltip: '下一周',
-                icon: const Icon(LucideIcons.chevronRight, size: 18),
+                icon: const Icon(AppIcons.chevronRight, size: 20),
               ),
               if (compact)
                 IconButton(
                   key: const Key('sync-schedule'),
                   onPressed: onSync,
                   tooltip: '同步华农课表',
-                  icon: const Icon(LucideIcons.refreshCw, size: 18),
+                  icon: const Icon(AppIcons.refreshCw, size: 20),
                 )
               else
                 TextButton.icon(
                   key: const Key('sync-schedule'),
                   onPressed: onSync,
-                  icon: const Icon(LucideIcons.refreshCw, size: 16),
+                  icon: const Icon(AppIcons.refreshCw, size: 18),
                   label: const Text('同步华农课表'),
                   style: TextButton.styleFrom(
                     minimumSize: const Size(48, 40),
@@ -1010,7 +1009,7 @@ class _SyncDialogState extends ConsumerState<_SyncDialog> {
             key: const Key('close-sync-dialog'),
             onPressed: () => Navigator.of(context).pop(),
             tooltip: '关闭',
-            icon: const Icon(LucideIcons.x, size: 18),
+            icon: const Icon(AppIcons.x, size: 20),
           ),
         ],
       ),

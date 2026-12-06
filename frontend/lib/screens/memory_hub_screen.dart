@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
-
 import '../core/memory_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/apple_motion.dart';
 
 class MemoryHubScreen extends ConsumerStatefulWidget {
   const MemoryHubScreen({required this.wideLayout, super.key});
@@ -371,8 +370,8 @@ class _MemoryFilterBar extends StatelessWidget {
           hintText: '搜索记忆',
           hintStyle: AppTextStyles.body.copyWith(color: AppColors.textMuted),
           prefixIcon: const Icon(
-            LucideIcons.search,
-            size: 18,
+            AppIcons.search,
+            size: 20,
             color: AppColors.textMuted,
           ),
           suffixIcon: query.isEmpty
@@ -384,7 +383,7 @@ class _MemoryFilterBar extends StatelessWidget {
                     onQuery('');
                   },
                   tooltip: '清除搜索',
-                  icon: const Icon(LucideIcons.x, size: 16),
+                  icon: const Icon(AppIcons.x, size: 18),
                 ),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.sm,
@@ -493,7 +492,7 @@ class _MemoryNotice extends StatelessWidget {
           IconButton(
             onPressed: onClose,
             tooltip: '关闭提示',
-            icon: const Icon(LucideIcons.x, size: 16),
+            icon: const Icon(AppIcons.x, size: 18),
           ),
         ],
       ),
@@ -611,13 +610,13 @@ class _MemoryCard extends StatelessWidget {
                   key: Key('edit-memory-${memory.id}'),
                   onPressed: onEdit,
                   tooltip: '编辑记忆',
-                  icon: const Icon(LucideIcons.pencil, size: 18),
+                  icon: const Icon(AppIcons.pencil, size: 20),
                 ),
                 IconButton(
                   key: Key('forget-memory-${memory.id}'),
                   onPressed: onForget,
                   tooltip: '遗忘记忆',
-                  icon: const Icon(LucideIcons.trash2, size: 18),
+                  icon: const Icon(AppIcons.trash2, size: 20),
                 ),
               ],
             ),
@@ -669,8 +668,8 @@ class _MemoryEmptyState extends StatelessWidget {
         child: Column(
           children: [
             const Icon(
-              LucideIcons.brain,
-              size: 32,
+              AppIcons.brain,
+              size: 36,
               color: AppColors.textMuted,
             ),
             const SizedBox(height: AppSpacing.md),

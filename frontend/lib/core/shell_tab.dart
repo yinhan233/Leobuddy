@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+
+import 'theme/apple_motion.dart';
 
 enum ShellTab { chat, schedule, memory }
 
@@ -12,9 +13,9 @@ extension ShellTabPresentation on ShellTab {
       };
 
   IconData get icon => switch (this) {
-        ShellTab.chat => LucideIcons.messageSquare,
-        ShellTab.schedule => LucideIcons.calendar,
-        ShellTab.memory => LucideIcons.brain,
+        ShellTab.chat => AppIcons.messageSquare,
+        ShellTab.schedule => AppIcons.calendar,
+        ShellTab.memory => AppIcons.brain,
       };
 }
 

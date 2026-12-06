@@ -7,6 +7,7 @@ import '../screens/schedule_board_screen.dart';
 import 'shell_tab.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
+import 'theme/apple_motion.dart';
 
 class AdaptiveShell extends ConsumerWidget {
   const AdaptiveShell({super.key});
@@ -24,18 +25,38 @@ class AdaptiveShell extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= wideLayoutMinWidth;
-        final content = switch (selectedTab) {
-          ShellTab.chat => ChatWorkspaceScreen(wideLayout: isWide),
-          ShellTab.schedule => ScheduleBoardScreen(wideLayout: isWide),
-          ShellTab.memory => MemoryHubScreen(wideLayout: isWide),
-        };
+        final content = KeyedSubtree(
+          key: ValueKey('${selectedTab.name}-$isWide'),
+          child: switch (selectedTab) {
+            ShellTab.chat => ChatWorkspaceScreen(wideLayout: isWide),
+            ShellTab.schedule => ScheduleBoardScreen(wideLayout: isWide),
+            ShellTab.memory => MemoryHubScreen(wideLayout: isWide),
+          },
+        );
+        final animatedContent = AnimatedSwitcher(
+          duration: AppMotion.medium,
+          switchInCurve: AppMotion.fluidCurve,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) {
+            final slide = Tween<Offset>(
+              begin: const Offset(0, 0.018),
+              end: Offset.zero,
+            ).animate(animation);
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(position: slide, child: child),
+            );
+          },
+          child: content,
+        );
+
         if (isWide) {
           return Scaffold(
             backgroundColor: AppColors.canvas,
             body: Row(
               children: [
                 _WideSidebar(selectedTab: selectedTab, onSelected: selectTab),
-                Expanded(child: SafeArea(child: content)),
+                Expanded(child: SafeArea(child: animatedContent)),
               ],
             ),
           );
@@ -43,7 +64,7 @@ class AdaptiveShell extends ConsumerWidget {
 
         return Scaffold(
           backgroundColor: AppColors.canvas,
-          body: SafeArea(bottom: false, child: content),
+          body: SafeArea(bottom: false, child: animatedContent),
           bottomNavigationBar: _NarrowNavigation(
             selectedTab: selectedTab,
             onSelected: selectTab,
@@ -59,7 +80,7 @@ class _WideSidebar extends StatelessWidget {
 
   static const _width = 64.0;
   static const _targetSize = 48.0;
-  static const _avatarSize = 32.0;
+  static const _avatarSize = 34.0;
 
   final ShellTab selectedTab;
   final ValueChanged<ShellTab> onSelected;
@@ -70,31 +91,41 @@ class _WideSidebar extends StatelessWidget {
       key: const Key('wide-sidebar'),
       width: _width,
       decoration: const BoxDecoration(
-        color: AppColors.sidebar,
+        color: AppColors.surface,
         border: Border(
           right: BorderSide(color: AppColors.border, width: 1),
         ),
       ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
           child: Column(
             children: [
-              const SizedBox(
-                width: 56,
-                height: 40,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('LeoBuddy', style: AppTextStyles.title),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF0071E3), Color(0xFF38BDF8)],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: AppShadows.floating,
+                ),
+                child: const Icon(
+                  AppIcons.sparkles,
+                  color: AppColors.surface,
+                  size: 22,
                 ),
               ),
-              const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.lg),
               Expanded(
                 child: SingleChildScrollView(
                   child: Column(
                     children: [
                       for (final (index, tab) in ShellTab.values.indexed) ...[
-                        if (index > 0) const SizedBox(height: AppSpacing.xs),
+                        if (index > 0) const SizedBox(height: AppSpacing.sm),
                         _WideNavigationButton(
                           tab: tab,
                           selected: tab == selectedTab,
@@ -115,6 +146,7 @@ class _WideSidebar extends StatelessWidget {
                   child: Text(
                     '我',
                     style: AppTextStyles.caption.copyWith(
+                      fontWeight: FontWeight.w600,
                       color: AppColors.brand,
                     ),
                   ),
@@ -148,29 +180,29 @@ class _WideNavigationButton extends StatelessWidget {
       child: Tooltip(
         message: tab.label,
         excludeFromSemantics: true,
-        child: Material(
-          type: MaterialType.transparency,
-          child: Ink(
+        child: AppleSpringPress(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: AppMotion.medium,
+            curve: AppMotion.fluidCurve,
+            width: _WideSidebar._targetSize,
+            height: _WideSidebar._targetSize,
             decoration: BoxDecoration(
-              color: selected ? AppColors.brandSubtle : AppColors.sidebar,
-              border:
-                  selected ? Border.all(color: AppColors.brandBorder) : null,
-              borderRadius: AppRadius.controlBorder,
+              color: selected ? AppColors.brandSubtle : Colors.transparent,
+              border: selected
+                  ? Border.all(color: AppColors.brandBorder, width: 1.5)
+                  : null,
+              borderRadius: BorderRadius.circular(15),
             ),
             child: InkWell(
               onTap: onTap,
-              borderRadius: AppRadius.controlBorder,
-              focusColor: AppColors.brandSubtle,
-              hoverColor: AppColors.brandSubtle,
+              borderRadius: BorderRadius.circular(15),
               splashFactory: NoSplash.splashFactory,
-              child: SizedBox.square(
-                dimension: _WideSidebar._targetSize,
-                child: Icon(
-                  tab.icon,
-                  key: Key('nav-${tab.name}'),
-                  size: 18,
-                  color: selected ? AppColors.brand : AppColors.textMuted,
-                ),
+              child: Icon(
+                tab.icon,
+                key: Key('nav-${tab.name}'),
+                size: 22,
+                color: selected ? AppColors.brand : AppColors.textMuted,
               ),
             ),
           ),
@@ -181,8 +213,10 @@ class _WideNavigationButton extends StatelessWidget {
 }
 
 class _NarrowNavigation extends StatelessWidget {
-  const _NarrowNavigation(
-      {required this.selectedTab, required this.onSelected});
+  const _NarrowNavigation({
+    required this.selectedTab,
+    required this.onSelected,
+  });
 
   static const _height = 56.0;
 
@@ -193,29 +227,35 @@ class _NarrowNavigation extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      child: SizedBox(
-        key: const Key('narrow-navigation'),
-        height: _height,
-        child: DecoratedBox(
-          key: const Key('narrow-navigation-border'),
-          decoration: const BoxDecoration(
-            border: Border(
-              top: BorderSide(color: AppColors.border, width: 1),
+      child: AppleGlassSurface(
+        border: const Border(
+          top: BorderSide(color: AppColors.border, width: 1),
+        ),
+        child: SizedBox(
+          key: const Key('narrow-navigation'),
+          height: _height,
+          child: DecoratedBox(
+            key: const Key('narrow-navigation-border'),
+            position: DecorationPosition.foreground,
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: AppColors.border, width: 1),
+              ),
             ),
-          ),
-          position: DecorationPosition.foreground,
-          child: BottomNavigationBar(
-            currentIndex: selectedTab.index,
-            onTap: (index) => onSelected(ShellTab.values[index]),
-            items: [
-              for (final tab in ShellTab.values)
-                BottomNavigationBarItem(
-                  icon: Icon(tab.icon, key: Key('nav-${tab.name}'), size: 18),
-                  activeIcon: Icon(tab.icon, size: 18),
-                  label: tab.label,
-                  tooltip: tab.label,
-                ),
-            ],
+            child: BottomNavigationBar(
+              backgroundColor: Colors.transparent,
+              currentIndex: selectedTab.index,
+              onTap: (index) => onSelected(ShellTab.values[index]),
+              items: [
+                for (final tab in ShellTab.values)
+                  BottomNavigationBarItem(
+                    icon: Icon(tab.icon, key: Key('nav-${tab.name}'), size: 19),
+                    activeIcon: Icon(tab.icon, size: 19),
+                    label: tab.label,
+                    tooltip: tab.label,
+                  ),
+              ],
+            ),
           ),
         ),
       ),

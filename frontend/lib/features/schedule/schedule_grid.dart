@@ -1,11 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
-
 import '../../core/schedule_state.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/apple_motion.dart';
 import 'schedule_board_state.dart';
 
 class ScheduleGrid extends StatelessWidget {
@@ -284,24 +283,26 @@ class _ScheduleBlock extends StatelessWidget {
     final isAvoidance = kind == _BlockKind.avoidance;
     final content = Container(
       decoration: BoxDecoration(
-        color: isStudy ? AppColors.brandSubtle : AppColors.subtle,
-        border: isStudy ? Border.all(color: AppColors.brandBorder) : null,
-        borderRadius: BorderRadius.circular(6),
+        color: isStudy ? AppColors.brandSubtle : AppColors.surface,
+        border: Border.all(
+          color: isStudy ? AppColors.brandBorder : AppColors.border,
+        ),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: [
           Container(
-            width: 3,
+            width: 4,
             decoration: BoxDecoration(
               color: isStudy ? AppColors.brand : AppColors.textSecondary,
               borderRadius: const BorderRadius.horizontal(
-                left: Radius.circular(6),
+                left: Radius.circular(10),
               ),
             ),
           ),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 5),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -310,8 +311,8 @@ class _ScheduleBlock extends StatelessWidget {
                     Row(
                       children: [
                         const Icon(
-                          LucideIcons.sparkles,
-                          size: 12,
+                          AppIcons.sparkles,
+                          size: 13,
                           color: AppColors.brand,
                         ),
                         const SizedBox(width: 2),
@@ -321,6 +322,8 @@ class _ScheduleBlock extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTextStyles.caption.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
                               color: AppColors.brand,
                             ),
                           ),
@@ -333,6 +336,8 @@ class _ScheduleBlock extends StatelessWidget {
                       maxLines: isAvoidance ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTextStyles.caption.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                         color: AppColors.textPrimary,
                       ),
                     ),
@@ -342,7 +347,7 @@ class _ScheduleBlock extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTextStyles.caption.copyWith(
-                        fontSize: 11,
+                        fontSize: 11.5,
                         color:
                             isStudy ? AppColors.brand : AppColors.textSecondary,
                       ),

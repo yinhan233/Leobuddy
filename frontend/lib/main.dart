@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/adaptive_shell.dart';
 import 'core/auth_state.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/apple_motion.dart';
 import 'screens/login_demo_screen.dart';
 
 void main() {
@@ -21,6 +22,7 @@ class LeoBuddyApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       themeMode: ThemeMode.light,
+      scrollBehavior: const AppleScrollBehavior(),
       home: isLoggedIn ? const AdaptiveShell() : const LoginDemoScreen(),
     );
   }
