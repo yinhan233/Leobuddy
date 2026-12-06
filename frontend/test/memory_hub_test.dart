@@ -21,7 +21,9 @@ Future<void> _pumpMemory(WidgetTester tester, {bool wide = false}) async {
       child: MaterialApp(
         theme: AppTheme.light,
         themeMode: ThemeMode.light,
-        home: MemoryHubScreen(wideLayout: wide),
+        home: Scaffold(
+          body: MemoryHubScreen(wideLayout: wide),
+        ),
       ),
     ),
   );

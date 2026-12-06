@@ -25,7 +25,6 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
 
   bool _syncingDraft = false;
   bool _pickingFile = false;
-  bool _drawerOpen = false;
   String? _fileError;
 
   @override
@@ -214,8 +213,7 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
     );
     final state = ref.watch(chatWorkspaceProvider);
     final conversation = state.selectedConversation;
-    if (widget.wideLayout && _drawerOpen) {
-      _drawerOpen = false;
+    if (widget.wideLayout) {
       return Scaffold(
         key: const Key('chat-workspace'),
         backgroundColor: AppColors.canvas,
@@ -267,7 +265,6 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
               ),
             ),
           ),
-          onDrawerChanged: (open) => _drawerOpen = open,
           body: KeyedSubtree(
             key: const Key('chat-workspace'),
             child: _buildConversation(conversation),
