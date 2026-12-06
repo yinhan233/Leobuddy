@@ -41,7 +41,7 @@ Future<void> _pumpLogin(WidgetTester tester) async {
               '/api/kb/documents' => {'documents': []},
               _ => <String, dynamic>{},
             };
-            return http.Response(jsonEncode(body), 200);
+            return http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
           })),
     ],
     child: const LeoBuddyApp(),
@@ -93,7 +93,7 @@ void main() {
     expect(find.text('密码至少 6 位'), findsNothing);
 
     await tester.tap(find.byKey(_loginButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
     _expectWorkspace();
     expect(find.text('演示模式'), findsNothing);
   });

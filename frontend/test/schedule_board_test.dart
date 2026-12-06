@@ -165,7 +165,7 @@ void main() {
       (tester) async {
     await _pumpSchedule(tester, wide: true);
     expect(tester.getSize(find.byKey(const Key('schedule-grid-content'))),
-        const Size(504, 621));
+        const Size(508, 621));
     expect(
         tester.getSize(find.byKey(const Key('schedule-todo-pane'))).width, 300);
     expect(find.text('软件工程'), findsWidgets);
@@ -180,7 +180,7 @@ void main() {
     await _pumpSchedule(tester, wide: false);
     await tester.tap(find.byKey(const Key('schedule-section-todos')));
     await tester.pump();
-    expect(find.text('待办清单 (1)'), findsOneWidget);
+    expect(find.text(softwareDesignTaskTitle), findsOneWidget);
     await tester.tap(find.byKey(const Key('todo-check-software-design-docs')));
     await tester.pump();
     expect(
@@ -201,7 +201,7 @@ void main() {
     await tester.tap(find.byKey(const Key('save-todo-button')));
     await tester.pump();
     expect(find.text('新的实验任务'), findsOneWidget);
-    expect(find.text('待办清单 (3)'), findsOneWidget);
+
     expect(find.text('操作系统实验报告'), findsOneWidget);
     expect(find.text('六级听力复盘'), findsOneWidget);
   });

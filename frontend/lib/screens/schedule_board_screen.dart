@@ -101,7 +101,7 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
     final todos = board.selectedTodos;
     final weekIndex = board.weeks.indexWhere((item) => item.id == week.id);
 
-    final screen = ColoredBox(
+    final screen = Material(
       key: const Key('schedule-board-screen'),
       color: AppColors.canvas,
       child: LayoutBuilder(

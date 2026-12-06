@@ -20,8 +20,8 @@ void main() {
         httpClientProvider.overrideWithValue(() => MockClient((request) async {
               expect(request.url.path, '/api/hzau/empty-rooms');
               expect(request.url.queryParameters['allow_mock'], 'false');
-              return http.Response(
-                  jsonEncode({
+              return http.Response.bytes(
+                  utf8.encode(jsonEncode({
                     'source': 'HZAU_REAL_FREE_ROOMS',
                     'site_name': '三教A2',
                     'date_str': '2026-12-06',
@@ -29,7 +29,7 @@ void main() {
                       [0, 1, 1, 1, 0],
                       [1, 0, 1, 0, 1],
                     ],
-                  }),
+                  })),
                   200);
             })),
       ],
