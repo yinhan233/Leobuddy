@@ -20,6 +20,7 @@ reverse/findings/private/
 
 # ===== IDE 配置 =====
 .idea/
+.vscode/
 
 # ===== 演示文稿（PPT）产物 =====
 presentation/
@@ -30,13 +31,23 @@ presentation/
 *.pot
 *.potx
 
-# ===== 上传缓存 =====
+# ===== 本地运行数据与上传缓存 =====
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+backend/uploads/
 .uploads/
 
 # ===== 通用 =====
 __pycache__/
 *.py[cod]
+*$py.class
 .venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
 node_modules/
 .DS_Store
 Thumbs.db
