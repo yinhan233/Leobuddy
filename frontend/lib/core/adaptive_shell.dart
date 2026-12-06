@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../screens/chat_workspace_screen.dart';
+import '../screens/schedule_board_screen.dart';
 import '../screens/tab_placeholder.dart';
 import 'shell_tab.dart';
 import 'theme/app_colors.dart';
@@ -25,6 +26,7 @@ class AdaptiveShell extends ConsumerWidget {
         final isWide = constraints.maxWidth >= wideLayoutMinWidth;
         final content = switch (selectedTab) {
           ShellTab.chat => ChatWorkspaceScreen(wideLayout: isWide),
+          ShellTab.schedule => ScheduleBoardScreen(wideLayout: isWide),
           _ => TabPlaceholder(tab: selectedTab),
         };
         if (isWide) {

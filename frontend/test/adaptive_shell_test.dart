@@ -6,6 +6,7 @@ import 'package:leobuddy_app/core/shell_tab.dart';
 import 'package:leobuddy_app/core/theme/app_colors.dart';
 import 'package:leobuddy_app/core/theme/app_theme.dart';
 import 'package:leobuddy_app/screens/chat_workspace_screen.dart';
+import 'package:leobuddy_app/screens/schedule_board_screen.dart';
 
 const _wideSidebar = Key('wide-sidebar');
 const _narrowNavigation = Key('narrow-navigation');
@@ -34,6 +35,10 @@ Future<void> _resize(WidgetTester tester, Size size) async {
 void _expectTab(ShellTab tab) {
   if (tab == ShellTab.chat) {
     expect(find.byType(ChatWorkspaceScreen), findsOneWidget);
+    return;
+  }
+  if (tab == ShellTab.schedule) {
+    expect(find.byType(ScheduleBoardScreen), findsOneWidget);
     return;
   }
   expect(find.byKey(Key('tab-placeholder-${tab.name}')), findsOneWidget);

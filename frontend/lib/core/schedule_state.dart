@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const softwareDesignTaskId = 'software-design-docs';
 const softwareDesignTaskTitle = '提交软工需求与概要设计';
+const defaultTeachingWeekId = '2025-12-01';
 
 class StudySlot {
   const StudySlot({
@@ -96,12 +97,14 @@ class AdoptedStudyBlock {
     required this.taskId,
     required this.taskTitle,
     required this.slot,
+    this.weekId = defaultTeachingWeekId,
   });
 
   final String id;
   final String taskId;
   final String taskTitle;
   final StudySlot slot;
+  final String weekId;
 }
 
 class AdoptedScheduleNotifier extends Notifier<List<AdoptedStudyBlock>> {
@@ -112,6 +115,7 @@ class AdoptedScheduleNotifier extends Notifier<List<AdoptedStudyBlock>> {
     required String taskId,
     required String taskTitle,
     required List<StudySlot> slots,
+    String weekId = defaultTeachingWeekId,
   }) {
     if (state.any((block) => block.taskId == taskId)) {
       return;
@@ -124,6 +128,7 @@ class AdoptedScheduleNotifier extends Notifier<List<AdoptedStudyBlock>> {
           taskId: taskId,
           taskTitle: taskTitle,
           slot: slot,
+          weekId: weekId,
         ),
     ]);
   }
