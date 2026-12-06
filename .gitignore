@@ -8,7 +8,7 @@ reverse/tools/
 reverse/wxapkg/
 reverse/*.log
 
-# ===== 敏感信息 =====
+# ===== 敏感信息与本地运行数据 =====
 .env
 .env.*
 !.env.example
@@ -16,10 +16,12 @@ reverse/*.log
 secrets/
 .state/
 *.session.json
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+backend/uploads/
 reverse/findings/private/
-
-# ===== IDE 配置 =====
-.idea/
 
 # ===== 演示文稿（PPT）产物 =====
 presentation/
@@ -33,10 +35,19 @@ presentation/
 # ===== 上传缓存 =====
 .uploads/
 
-# ===== 通用 =====
+# ===== Python =====
 __pycache__/
 *.py[cod]
+*$py.class
 .venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+
+# ===== IDE 与系统 =====
+.idea/
+.vscode/
 node_modules/
 .DS_Store
 Thumbs.db
