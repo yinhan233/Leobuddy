@@ -21,6 +21,7 @@
 | 版本 | 提交日期 | 主要编制人 | 审核人 | 版本说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | 1.0 | 2026年12月6日 | 前端组、后端组、MCP工具库组、测试与路演组（yinhan233 等） | 测试与路演组 | 初版基线建立。聚焦华中农业大学个人校园生活智能体（Personal Agent），确立“校园知识库智能问答、课表与 DDL 智能编排、个人长期记忆库管理”三大核心模块，明确基于 MCP 协议与显隐双通道记忆的功能需求、数据字典、性能指标及验收标准。 |
+| 1.1 | 2026年12月6日 | 前端组、后端组、MCP工具库组、测试与路演组（yinhan233 等） | 测试与路演组 | 客户端表现层升级为 Flutter 3.x 全平台跨端方案，支持一套 Dart 代码同时构建 Web 网页端及 Android / iOS 原生移动应用，同步更新运行环境与跨端质量属性要求。 |
 
 ---
 
@@ -73,7 +74,7 @@
 
 本说明书的预期读者包括：
 1. **赛事评委与课程指导教师**：全面了解《LeoBuddy》的产品定位、核心创新点（双层校园 RAG、偏好感知排程、显隐双通道个人记忆库）、应用场景与工程完备度，评估项目的实用价值与技术深度。
-2. **前端开发工程师**：明确多 Tab 导航视图（AI 对话助手、课表与日程中心、个人记忆中心）的交互流程、表单校验规则、流式卡片展示状态及异常反馈要求。
+2. **前端/跨端客户端开发工程师**：明确基于 Flutter 构建 Web 与 Android/iOS 自适应多 Tab 导航视图（AI 对话助手、课表与日程中心、个人记忆中心）的交互流程、表单校验规则、流式卡片展示状态及异常反馈要求。
 3. **后端与智能体编排工程师**：明确用户认证、会话流式通信、LangGraph 状态机流转、显隐双通道记忆触发时机以及数据持久化规范。
 4. **MCP 工具库开发工程师**：明确校园知识检索、个人文档向量化、双模课表适配器（`CampusAdapter`）、多源 DDL 提取与智能排程算法的输入输出边界及降级容错规则。
 5. **测试与路演演示人员**：依据本文档的功能用例扩展分支、时间特性指标与第 7 章验收标准设计集成测试用例、准备预置演示数据及黑客松路演脚本。
@@ -102,6 +103,7 @@
 [5] Lewis P, Perez E, Piktus A, et al. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks[J]. Advances in Neural Information Processing Systems, 2020, 33: 9459-9474.
 [6] Anthropic. Model Context Protocol (MCP) Specification (2025 Revision)[EB/OL]. https://modelcontextprotocol.io/specification, 2025-11-20.
 [7] LangChain Inc. LangGraph Documentation[EB/OL]. https://langchain-ai.github.io/langgraph/, 2026-03-15.
+[8] Google Flutter Team. Flutter Multi-Platform Documentation[EB/OL]. https://docs.flutter.dev/, 2026-02-01.
 
 ---
 
@@ -121,7 +123,7 @@
 ### 2.1.2 项目目标
 
 1. **应用与体验目标**：打造一款轻量化、可本地一键部署、面向华农学子的专属效率型 Personal Agent。用户可在 3 秒内通过预设 Demo 账号或学号登录体验，实现校园政策问答准确率高且带原文溯源、群通知文本/截图一键转化为无冲突日程规划、个人记忆透明可查可控。
-2. **技术与工程目标**：采用前后端分离与 MCP 工具协议解耦架构。前端基于 Vue 3 + TypeScript 构建多 Tab 响应式界面；后端基于 Python FastAPI + LangGraph 实现 ReAct 智能体循环与 SSE 流式推送；工具层基于 FastMCP 封装独立可测的校园知识检索、课表同步与智能排程技能包；存储层采用 SQLAlchemy ORM（无缝兼容本地 SQLite 与生产 MySQL 8.0）配合嵌入式 ChromaDB 向量库与内存/Redis 双模缓存，在 48~72 小时敏捷周期内高质量完成端到端工程闭环。
+2. **技术与工程目标**：采用前后端分离与 MCP 工具协议解耦架构。客户端前端基于 Flutter 3.x（Dart 3 + Material 3 + Riverpod）构建跨平台多 Tab 自适应界面，实现一套代码同时编译运行 Web 网页端及 Android / iOS 原生移动应用；后端基于 Python FastAPI + LangGraph 实现 ReAct 智能体循环与 SSE 流式推送；工具层基于 FastMCP 封装独立可测的校园知识检索、课表同步与智能排程技能包；存储层采用 SQLAlchemy ORM（无缝兼容本地 SQLite 与生产 MySQL 8.0）配合嵌入式 ChromaDB 向量库与内存/Redis 双模缓存，在 48~72 小时敏捷周期内高质量完成端到端工程闭环。
 
 ### 2.1.3 系统概述
 
@@ -1354,6 +1356,7 @@ erDiagram
 1. **大模型与多模态底座热切换灵活性**：系统所有推理与向量化请求均封装在标准 OpenAI 兼容客户端下，仅需修改环境变量（`LLM_BASE_URL`、`LLM_MODEL`、`VLM_MODEL`）即可在不改动一行代码的情况下，自由切换 DeepSeek、通义千问、GPT-4o 或本地离线 Ollama 模型。
 2. **MCP 工具热插拔扩展能力**：得益于后端（MCP Client）与工具库（MCP Server）的标准协议解耦，后续若需新增“狮山食堂导览”“校车实时查询”等新工具，工具库同学只需在 MCP Server 中新增 `@mcp.tool()` 函数，智能体启动时即可通过 `list_tools()` 自动发现并具备调用能力。
 3. **双模数据源与多环境存储自适应**：开发与黑客松离线演示时无需安装 MySQL/Redis 即可依靠 `SQLite + 嵌入式 ChromaDB + 本地内存缓存 + CampusAdapter Mock 模式` 秒级启动；上线校园服务器时仅需切换连接串即可平滑升级至 `MySQL 8.0 + Redis` 生产环境。
+4. **一套代码三端同构扩展灵活性**：客户端基于 Flutter 响应式断点和内存字节流 I/O 设计，Web 网页端验收完成后无需重写界面逻辑即可一键打包生成 Android `.apk` 与 iOS 应用工程。
 
 ---
 
@@ -1361,7 +1364,7 @@ erDiagram
 
 ## 6.1 用户界面
 
-系统前端采用响应式多 Tab 导航架构，兼容桌面端 Web 浏览器与移动端 H5 视图。遵循第 3.2 节三大核心功能的陈述逻辑，系统共包含 4 个核心用户界面，具体界面功能、输入与输出定义如表 23 所示（具体界面原型线框设计图详见《LeoBuddy 软件概要设计说明书》第 3.1 节）。
+系统客户端采用 Flutter Material 3 响应式多 Tab 导航架构（桌面/平板宽屏自动采用侧边 `NavigationRail`，手机窄屏自动切换底部 `NavigationBar`），一套代码兼容 Web 浏览器、Android 与 iOS 原生应用。遵循第 3.2 节三大核心功能的陈述逻辑，系统共包含 4 个核心用户界面，具体界面功能、输入与输出定义如表 23 所示（具体界面原型线框设计图详见《LeoBuddy 软件概要设计说明书》第 3.1 节）。
 
 <div align="center"><b>表 23 系统用户界面需求设计表</b></div>
 
@@ -1375,10 +1378,11 @@ erDiagram
 ## 6.2 软件接口
 
 1. **客户端运行软件环境**
-   - 现代桌面及移动端浏览器：Chrome 110+、Edge 110+、Firefox 115+、Safari 16+ 或微信内置浏览器。
-2. **服务端运行软件环境**
+   - Web 网页端：Chrome 110+、Edge 110+、Firefox 115+ 或 Safari 16+（支持 Flutter CanvasKit / WebAssembly 渲染）；
+   - 原生移动应用端：Android 8.0（API Level 26）及以上、iOS 14.0 及以上。
+2. **服务端与构建软件环境**
    - 操作系统：Linux（Ubuntu 22.04+ / Arch Linux）、macOS 或 Windows 11（WSL2）；
-   - 运行时与核心框架：Python 3.11+、FastAPI 0.115+、LangGraph 0.3+、FastMCP、Node.js 20+（前端构建）。
+   - 运行时与核心框架：Python 3.11+、FastAPI 0.115+、LangGraph 0.3+、FastMCP、Flutter SDK 3.24+（Dart 3.5+）。
 3. **外部与跨模块软件接口**
    - **OpenAI 兼容大模型网关接口**：通过 HTTPS RESTful JSON 协议调用 `/v1/chat/completions`（支持文本流式输出、Function Calling 与 Vision 图像输入）及 `/v1/embeddings`（文本向量化）；
    - **MCP 标准通信接口**：后端 `MCPClient` 与工具库 `MCPServer` 之间基于 JSON-RPC 2.0 规范（支持本地 `stdio` 标准输入输出管道或 `Streamable HTTP` 传输）交互工具定义与执行结果；
@@ -1425,4 +1429,4 @@ erDiagram
 | **可靠性与容错性（Reliability）** | 外部教务不可达时由 `CampusAdapter` 100% 兜底切换本地快照；大模型偶发超时具备自动重试与原文摘录降级返回机制；异步记忆提取异常与主对话线程完全隔离。 |
 | **安全性与隐私性（Security）** | 接口采用 JWT 令牌校验，`courses`、`ddl_tasks`、`memories` 与 `user_private_kb` 均强制绑定 `user_id` 过滤，严禁跨用户越权访问；支持个人记忆物理级一键清除。 |
 | **可维护性与可扩展性（Maintainability）** | 严格按前端（`frontend/`）、后端编排（`backend/`）、MCP 工具库（`mcp_server/`）、测试集（`tests/`）四目录物理隔离，模块间通过 Pydantic 强类型模型与 MCP JSON Schema 通信，耦合度极低。 |
-| **可移植性（Portability）** | 纯 Web 前端适配桌面与手机端浏览器；后端默认支持零外部中间件的本地一键启动（SQLite + 嵌入式 ChromaDB），同时提供标准配置平滑迁移至 Linux 容器化生产环境。 |
+| **可移植性（Portability）** | 基于 Flutter 实现一套 Dart 代码同时输出 Web 网页端、Android 原生安装包（APK）与 iOS 应用；后端默认支持零外部中间件的本地一键启动（SQLite + 嵌入式 ChromaDB），同时提供标准配置平滑迁移至 Linux 容器化生产环境。 |
