@@ -131,6 +131,7 @@ void main() {
     expect(find.textContaining('"top_k": 4'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('citation-pill')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('citation-pill')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('citation-popover')), findsOneWidget);
@@ -140,6 +141,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.byKey(const Key('edit-schedule')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('edit-schedule')));
     await tester.pump();
     await tester.enterText(
@@ -164,6 +166,7 @@ void main() {
         hasLength(2));
 
     await tester.ensureVisible(find.byKey(const Key('memory-update-hint')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('memory-update-hint')));
     await tester.pump();
     expect(
@@ -184,6 +187,7 @@ void main() {
       find.byKey(const Key('chat-draft-field')),
       '新的本地问题',
     );
+    await tester.pump();
     await tester.tap(find.byKey(const Key('send-message-button')));
     await tester.pump();
     expect(find.textContaining('未调用在线模型或后端服务'), findsOneWidget);
@@ -193,7 +197,7 @@ void main() {
       '保留这份草稿',
     );
     tester.view.physicalSize = const Size(840, 844);
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('chat-session-sidebar')), findsOneWidget);
     expect(find.byType(Drawer), findsNothing);
     final field = tester.widget<TextField>(

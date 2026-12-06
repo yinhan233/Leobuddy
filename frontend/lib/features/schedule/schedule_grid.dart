@@ -247,12 +247,16 @@ class _TimeAxisLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text('$section 节', style: AppTextStyles.caption),
+        Text(
+          '$section 节',
+          style: AppTextStyles.caption.copyWith(height: 1.2),
+        ),
         if (time != null)
           Text(
             time!,
-            style: AppTextStyles.caption.copyWith(fontSize: 11),
+            style: AppTextStyles.caption.copyWith(fontSize: 11, height: 1.2),
           ),
       ],
     );

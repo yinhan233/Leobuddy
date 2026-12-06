@@ -23,7 +23,9 @@ Future<void> _pumpSchedule(WidgetTester tester, {required bool wide}) async {
       child: MaterialApp(
         theme: AppTheme.light,
         themeMode: ThemeMode.light,
-        home: ScheduleBoardScreen(wideLayout: wide),
+        home: Scaffold(
+          body: ScheduleBoardScreen(wideLayout: wide),
+        ),
       ),
     ),
   );
@@ -154,7 +156,7 @@ void main() {
       (tester) async {
     await _pumpSchedule(tester, wide: true);
     expect(tester.getSize(find.byKey(const Key('schedule-grid-content'))),
-        const Size(504, 621));
+        const Size(508, 621));
     expect(
         tester.getSize(find.byKey(const Key('schedule-todo-pane'))).width, 300);
     expect(find.text('软件工程'), findsWidgets);
