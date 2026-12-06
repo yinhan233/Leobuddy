@@ -20,7 +20,8 @@
 
 | 版本 | 提交日期 | 主要编制人 | 审核人 | 版本说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| 1.0 | 2026年12月6日 | 前端组、后端组、MCP工具库组、测试与路演组（yinhan233 等） | 测试与路演组 | 初版概要设计基线。确立“Vue 3 多 Tab 前端 + FastAPI/LangGraph 智能体宿主后端 + FastMCP 独立工具服务 + SQLite/MySQL & ChromaDB 双模存储”四层解耦体系架构，完整定义模块类图、用户界面原型、MCP 与 REST/SSE 接口契约、物理表结构、需求交叉索引及集成测试方案。 |
+| 1.0 | 2026年12月6日 | 前端组、后端组、MCP工具库组、测试与路演组（yinhan233 等） | 测试与路演组 | 初版概要设计基线。确立四层解耦体系架构，完整定义模块类图、用户界面原型、MCP 与 REST/SSE 接口契约、物理表结构、需求交叉索引及集成测试方案。 |
+| 1.1 | 2026年12月6日 | 前端组、后端组、MCP工具库组、测试与路演组（yinhan233 等） | 测试与路演组 | 将客户端表现层升级为 Flutter 3.x（Dart 3 + Material 3 + Riverpod）全平台跨端架构，支持一套代码同时构建 Web 网页端、Android APK 与 iOS 应用；补充跨端内存字节流上传（禁调 `dart:io`）、`ByteStream` SSE 解析及宽窄屏自适应导航壳层设计。 |
 
 ---
 
@@ -65,10 +66,10 @@
 本《软件概要设计说明书》旨在将《LeoBuddy（狮搭）软件需求规格说明书》中定义的业务需求转化为清晰、可落地的软件体系架构、模块包划分、内外接口协议及数据库逻辑结构，作为项目进入详细设计、并行编码与系统联调阶段的核心技术依据。
 
 结合本项目**“1 名前端 + 1 名后端 + 1 名工具库 + 1 名测试与 PPT”**的四人敏捷协作模式，本文档对各角色的预期指导作用如下：
-1. **前端开发工程师**：依据第 3.1 节用户接口线框原型与第 3.3.2 节前后端 RESTful/SSE 接口路由表，独立完成 Vue 3 多 Tab 视图及富交互卡片组件开发，支持基于接口契约先行 Mock 联调。
-2. **后端与智能体编排工程师**：依据第 2.2 节 `agentOrchestrator` 包设计类图与第 4 章数据结构，构建 FastAPI 网关、LangGraph ReAct 状态图、MCP Client 宿主调用器及显隐双通道异步记忆调度器。
+1. **前端/跨端客户端开发工程师**：依据第 3.1 节用户接口线框原型与第 3.3.2 节前后端 RESTful/SSE 接口路由表，基于 Flutter 3.x + Material 3 + Riverpod 独立完成一套代码兼容 Web、Android 与 iOS 的多 Tab 视图及富交互卡片 Widget 开发，支持基于接口契约先行 Mock 联调。
+2. **后端与智能体编排工程师**：依据第 2.2 节 `agentOrchestrator` 包设计类图与第 4 章数据结构，构建 FastAPI 网关（含 Flutter Web CORS 跨域配置）、LangGraph ReAct 状态图、MCP Client 宿主调用器及显隐双通道异步记忆调度器。
 3. **MCP 工具库开发工程师**：依据第 3.3.2 节 MCP 工具 JSON Schema 协议表，在完全解耦的 `mcp_server/` 目录中独立实现校园双层 RAG、双模 `CampusAdapter` 课表同步、多源 DDL 提取与智能排程算法。
-4. **测试与路演工程师**：依据第 5 章需求交叉索引与第 6 章模块集成测试方案，使用 MCP Inspector、pytest 及浏览器端到端脚本开展分层验证，并提炼架构亮点支撑赛事路演展示。
+4. **测试与路演工程师**：依据第 5 章需求交叉索引与第 6 章模块集成测试方案，使用 MCP Inspector、pytest、`flutter test` 在 Web 浏览器及 Android 真机 APK 上开展分层验证，并提炼架构亮点支撑赛事路演展示。
 
 ## 1.2 范围
 
@@ -90,13 +91,14 @@
 1. **周期与协作约束**：核心系统需在 48~72 小时黑客松周期内完成开发与联调，架构设计必须采用标准协议隔离后端编排与工具实现，消除跨人等待瓶颈。
 2. **经济与部署约束**：默认采用 `SQLite + 嵌入式 ChromaDB + 内存缓存` 实现单机零成本一键启动，同时通过 `SQLAlchemy ORM` 与配置注入保持对 `MySQL 8.0 + Redis` 生产环境的无缝兼容。
 3. **外部环境与合规约束**：针对校园内网限制与教务系统反爬策略，所有外部教务调用必须包裹超时熔断与本地华农标准快照降级逻辑；用户个人记忆与私有文档在数据库及向量库层面强制绑定 `user_id` 过滤隔离。
+4. **Flutter 跨端同构实现约束**：为确保同一套 Dart 代码在 Web 浏览器沙箱与 Android/iOS 原生端零报错运行，客户端文件与图片选择必须基于内存字节流（`Uint8List`）读写，严禁直接依赖 `dart:io` 本地文件路径接口；后端 FastAPI 必须配置标准 `CORSMiddleware` 允许 Flutter Web 端跨域流式通信。
 
 ## 1.3 术语和缩略词
 
 1. **MCP Host / Client / Server**：MCP 架构中的三类核心角色；本项目后端 `leobuddy-backend` 充当 Host 与 Client，工具库 `leobuddy-mcp-server` 充当独立工具提供方 Server。
 2. **FastMCP**：Python 生态构建标准化 MCP Server 的高层框架，利用类型注解与 Pydantic 自动生成工具 JSON Schema。
 3. **StateGraph**：LangGraph 中的核心有向图抽象，通过共享 `TypedDict` 状态对象在推理节点（Agent Node）与工具执行节点（Tool Node）间流转控制权。
-4. **DTO（Data Transfer Object，数据传输对象）**：前后端及模块边界之间基于 Pydantic `BaseModel` 或 TypeScript `interface` 定义的强类型数据契约。
+4. **DTO（Data Transfer Object，数据传输对象）**：前后端及模块边界之间基于 Python Pydantic `BaseModel` 与 Dart 数据模型类（`fromJson/toJson`）定义的强类型数据契约。
 5. **TTFT（Time To First Token，首字响应时间）**：从前端发起对话请求至接收到服务端推送的第一个有效回答字符之间的延迟时间。
 
 ## 1.4 参考资料
@@ -106,7 +108,7 @@
 [3] 全国信息技术标准化技术委员会. 计算机软件文档编制规范: GB/T 8567-2006[S]. 北京: 中国标准出版社, 2006.
 [4] Anthropic. Model Context Protocol Specification[EB/OL]. https://modelcontextprotocol.io/specification, 2025-11-20.
 [5] Ramírez S. FastAPI Official Documentation[EB/OL]. https://fastapi.tiangolo.com/, 2026-02-10.
-[6] Vue.js Team. Vue 3 Documentation[EB/OL]. https://cn.vuejs.org/, 2026-01-20.
+[6] Google Flutter Team. Flutter Multi-Platform Documentation[EB/OL]. https://docs.flutter.dev/, 2026-02-01.
 
 ---
 
@@ -260,11 +262,11 @@ classDiagram
 
 ## 2.2 软件体系结构
 
-结合面向对象分层架构原则与四人角色解耦诉求，系统采用**“表现层（Web UI）— 智能体宿主与业务服务层（Backend Host）— MCP 标准技能工具层（MCP Tool Server）— 数据与模型基础设施层（Infrastructure）”**四层松耦合软件体系结构。整体架构包图如图 3 所示。
+结合面向对象分层架构原则与四人角色解耦诉求，系统采用**“跨端表现层（Flutter Web/Android/iOS UI）— 智能体宿主与业务服务层（Backend Host）— MCP 标准技能工具层（MCP Tool Server）— 数据与模型基础设施层（Infrastructure）”**四层松耦合软件体系结构。整体架构包图如图 3 所示。
 
 ```mermaid
 flowchart TB
-    subgraph UI_Layer["1. 表现层 (leobuddy-web | Vue 3 + TypeScript + Pinia)"]
+    subgraph UI_Layer["1. 跨端表现层 (leobuddy_app | Flutter 3 + Material 3 + Riverpod)"]
         direction LR
         AuthPage["authView - 登录与Demo体验"]
         ChatTab["chatWorkspacePage - Tab1 AI对话助手"]
@@ -548,11 +550,12 @@ classDiagram
 
 系统各主要构件的功能边界、对外接口及团队职责映射概述如下：
 
-1. **前端表现层模块群（`frontend/src/`）**
-   - `views/LoginDemoView.vue`：提供学号登录表单及“华农信科院大三 Demo 账号”一键初始化进入能力，管理本地 JWT 存储。
-   - `views/ChatWorkspaceView.vue`：负责多会话列表管理、Fetch SSE 流式数据解析、上传培养方案 PDF/MD 与通知截图，内嵌 `ToolCallStatusCard`（展示 MCP 工具调用动态）、`CitationPopover`（展示政策原文）与 `PlanPreviewCard`（支持在对话流内一键采纳排程）。
-   - `views/ScheduleBoardView.vue`：渲染华农 7×12 节标准周课表矩阵，区分实心块（固定课程）与虚线高亮块（AI 排程自习时段），右侧集成按截止时间倒序排列的 DDL 清单与双模课表同步对话框。
-   - `views/MemoryHubView.vue`：提供“基础画像 / 学习习惯 / 近期目标”三维标签页切换、搜索过滤、新增弹窗、行内编辑与物理遗忘二次确认交互。
+1. **Flutter 跨端表现层模块群（`frontend/lib/`，一套代码输出 Web / Android / iOS）**
+   - `core/adaptive_shell.dart`：响应式多端导航壳层，基于 `LayoutBuilder` 检测屏幕宽度——Web 桌面宽屏（`>= 840px`）自动渲染左侧 `NavigationRail` 侧边栏，手机窄屏及 Android/iOS 原生端自动切换底部 `NavigationBar`。
+   - `screens/login_demo_screen.dart`（`LoginDemoView`）：提供学号登录表单及“华农信科院大三 Demo 账号”一键初始化进入能力，通过 `shared_preferences` 跨端持久化 JWT 令牌。
+   - `screens/chat_workspace_screen.dart`（`ChatWorkspaceView`）：负责多会话列表管理、基于 `http.Client` `ByteStream` 逐行解析 SSE 流式帧、使用 `flutter_markdown` 渲染回答正文，并混排 `ToolCallStatusCard`、`CitationPopover` 与 `PlanPreviewCard` 自定义原生 Widget。
+   - `screens/schedule_board_screen.dart`（`ScheduleBoardView`）：渲染华农 7×12 节标准周课表矩阵，区分实心块（固定课程）与虚线高亮块（AI 排程自习时段），集成按截止时间排序的 DDL 清单与双模课表同步弹窗。
+   - `screens/memory_hub_screen.dart`（`MemoryHubView`）：提供“基础画像 / 学习习惯 / 近期目标”三维 `SegmentedButton` 筛选、搜索过滤、新增弹窗、行内编辑与物理遗忘二次确认对话框。
 2. **后端智能体宿主模块群（`backend/app/`）**
    - `api/`：基于 FastAPI 暴露 `/api/auth`、`/api/chat`、`/api/schedule`、`/api/memories`、`/api/kb` 五组路由，统一处理 JWT 鉴权依赖注入与全局异常格式化。
    - `agent/`：维护 LangGraph ReAct 工作流状态机，负责对话前自动调用记忆召回注入 System Prompt，对话后将文本投递给 `ImplicitMemoryWorker` 后台协程。
@@ -569,7 +572,7 @@ classDiagram
 
 | 团队角色 | 负责顶层目录 | 核心产出构件 | 联调契约边界 |
 | :--- | :--- | :--- | :--- |
-| **前端工程师（1人）** | `frontend/` | Vue 3 三大 Tab 页面、富交互卡片组件、SSE 流式渲染器 | 依据 3.3.2 节 REST & SSE 路由表对接后端 |
+| **前端工程师（1人）** | `frontend/` | Flutter（Web + Android + iOS）三大 Tab 视图、自适应导航壳层、`ByteStream` SSE 流式组件 | 依据 3.3.2 节 REST & SSE 路由表对接后端 |
 | **后端工程师（1人）** | `backend/` | FastAPI 路由、JWT/Demo 鉴权、LangGraph 编排器、`MCPClientBridge`、异步记忆协程 | 对上提供 REST/SSE，对下通过 MCP 调用工具库 |
 | **工具库工程师（1人）** | `mcp_server/` & `data/mock/` | FastMCP 服务端、双层 ChromaDB 管道、`CampusAdapter`、智能排程算法、校本预置语料 | 依据 3.3.2 节 MCP Tool Schema 表独立开发自测 |
 | **测试与路演工程师（1人）** | `tests/` & `docs/` | MCP 工具单元测试、API 集成测试脚本、Demo 演示测试数据集、路演 PPT 与验收核对 | 依据第 6 章集成测试用例与 SRS 验收表验证 |
@@ -582,7 +585,7 @@ classDiagram
 
 ### 整体界面风格与页面序列关系
 
-本系统前端遵循清爽现代的校园效率工具设计语言：主色调采用**“狮山暖阳橙（`#F97316`）”**搭配**“华农新芽绿（`#10B981`）”**，中性底色采用浅灰白（`#F8FAFC`），卡片圆角统一 `12px`，兼容桌面端宽屏与手机端竖屏自适应布局。各界面之间的导航跳转与状态转换关系如图 8 所示。
+本系统客户端遵循 Google Material 3 与清爽现代的校园效率工具设计语言：主色调采用**“狮山暖阳橙（`#F97316`）”**搭配**“华农新芽绿（`#10B981`）”**，中性底色采用浅灰白（`#F8FAFC`），卡片圆角统一 `12px`；工程内置开源中文字体配置以保障 Flutter Web（CanvasKit/Wasm）与移动端渲染清晰统一，并支持桌面宽屏与手机竖屏自动断点布局切换。各界面之间的导航跳转与状态转换关系如图 8 所示。
 
 ```mermaid
 stateDiagram-v2
@@ -756,8 +759,8 @@ stateDiagram-v2
 2. **华农教务系统与本地快照外部数据接口**
    - **在线连接方式**：`HzauJwCookieSource` 通过 HTTPS GET/POST 携带用户临时授权的 `Cookie` 请求头访问教务课表查询页，响应格式为 HTML 表格或教务 JSON，超时阈值严格设为 `5000ms`。
    - **离线快照接口**：`LocalMockSnapshotSource` 读取本地 UTF-8 JSON 文件 `./data/mock/hzau_demo_snapshot.json`，保证无外网环境稳定供给符合华农作息结构的标准课程数组。
-3. **客户端文件系统与多媒体采集接口**
-   - 前端通过 HTML5 `File API` 与 `<input type="file" accept=".pdf,.md,.txt,.png,.jpg,.webp">` 调用操作系统文件选择器或移动端相册摄像头，通过 `multipart/form-data` 上传至后端。
+3. **客户端跨平台文件与多媒体采集接口**
+   - Flutter 客户端统一通过跨端插件 `file_picker`（强制开启 `withData: true` 直接获取内存字节数组 `Uint8List`，不调用 `dart:io` 本地路径）及 `image_picker` 唤起桌面文件选择器或 Android/iOS 原生相册与相机，封装为 `MultipartFile.fromBytes` 通过 `multipart/form-data` 上传至后端。
 
 ---
 
@@ -766,7 +769,7 @@ stateDiagram-v2
 ### 3.3.1 内部模块间关系
 
 系统内部跨进程与跨模块调用关系遵循严格的单向依赖与契约隔离原则：
-1. **前端各视图组件**仅通过封装的 `apiClient`（Axios + Fetch EventSource）访问后端的 HTTP RESTful 与 SSE 接口，不直接触碰数据库或大模型密钥；
+1. **Flutter 跨端视图组件**仅通过统一封装的 `ApiClient`（`Dio` 处理常规 REST 请求 + `http.Client().send()` 监听 `ByteStream` 解析 SSE 流）访问后端接口，不直接触碰数据库或大模型密钥；
 2. **后端路由层（`apiRoutersPkg`）**对于确定性的 CRUD 请求（如查询周课表、手动编辑记忆、获取历史会话）直接调用 `repositoriesPkg` 或转发对应 MCP 工具；对于自然语言对话与多源智能编排请求，统一交由 `LeoBuddyGraph` 编排器处理；
 3. **`LeoBuddyGraph` 与 `ImplicitMemoryWorker`** 均不直接耦合 ChromaDB 或教务解析细节，而是统一通过 `MCPClientBridge` 基于 JSON-RPC 2.0 协议调用 `leobuddy-mcp-server` 暴露的 9 个标准工具接口。内部模块跨层调用关系如图 13 所示。
 
@@ -843,7 +846,7 @@ flowchart LR
 
 ---
 
-#### 二、前后端 HTTP RESTful 与 SSE 流式接口（`leobuddy-web` ↔ `leobuddy-backend`）
+#### 二、前后端 HTTP RESTful 与 SSE 流式接口（`leobuddy_app (Flutter)` ↔ `leobuddy-backend`）
 
 <div align="center"><b>表 5 用户认证与 Demo 角色体验接口表</b></div>
 
@@ -1164,7 +1167,7 @@ erDiagram
 
 <div align="center"><b>表 21 《LeoBuddy》需求与模块交叉索引表</b></div>
 
-| 需求编号 | 需求规格描述 | 前端页面组件（`leobuddy-web`） | 后端宿主模块与路由（`leobuddy-backend`） | MCP 工具模块与函数（`leobuddy-mcp-server`） | 主责与联调角色 |
+| 需求编号 | 需求规格描述 | Flutter 跨端视图组件（`leobuddy_app`） | 后端宿主模块与路由（`leobuddy-backend`） | MCP 工具模块与函数（`leobuddy-mcp-server`） | 主责与联调角色 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **F1.1** | 公共校规问答与原文溯源 | `ChatWorkspaceView` + `CitationPopover` | `chatRouter` (`/api/chat/stream`) + `LeoBuddyGraph` | `ragSkillPack.campus_rag_search` | 工具库 + 后端 + 前端 |
 | **F1.2** | 个人培养方案上传与私有检索 | `ChatWorkspaceView`（左侧文档区） | `kbRouter` (`/api/kb/upload`) | `ragSkillPack.ingest_personal_document` | 工具库 + 后端 + 前端 |
@@ -1175,7 +1178,7 @@ erDiagram
 | **F3.1** | 显隐双通道记忆自动沉淀与角标提示 | `ChatWorkspaceView`（`memory_updated` 角标） | `LeoBuddyGraph`（显式）+ `ImplicitMemoryWorker`（隐式） | `memorySkillPack.upsert_user_memory` | 后端 + 工具库 + 前端 |
 | **F3.2** | 记忆中心三维分类浏览、搜索与编辑 | `MemoryHubView` | `memoryRouter` (`GET/POST/PUT /api/memories`) | `memorySkillPack.query_user_memories` / `upsert_user_memory` | 前端 + 后端 + 工具库 |
 | **F3.3** | 个人记忆物理级一键遗忘与对话前注入 | `MemoryHubView`（二次确认弹窗） | `memoryRouter` (`DELETE`) + `ContextBuilder` | `memorySkillPack.delete_user_memory` | 后端 + 工具库 + 前端 |
-| **NF1~4** | 低延迟流式输出、零冲突精度与容错降级 | Fetch SSE 增量渲染 | `StreamingResponse` + 超时重试控制 | ChromaDB 本地持久化 + `LocalMockSnapshotSource` | 测试与路演组全链路验证 |
+| **NF1~4** | 低延迟流式输出、跨端同构与容错降级 | Flutter `ByteStream` 增量渲染 + Web/APK 自适应壳层 | `StreamingResponse` + CORS + 超时重试 | ChromaDB 本地持久化 + `LocalMockSnapshotSource` | 测试与路演组全链路验证 |
 
 ---
 
