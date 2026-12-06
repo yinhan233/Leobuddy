@@ -15,13 +15,15 @@ class LeoBuddyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isLoggedIn = ref.watch(isLoggedInProvider);
+    final session = ref.watch(authSessionProvider);
     return MaterialApp(
       title: 'LeoBuddy',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       themeMode: ThemeMode.light,
-      home: isLoggedIn ? const AdaptiveShell() : const LoginDemoScreen(),
+      home: session == null
+          ? const LoginDemoScreen()
+          : AdaptiveShell(key: ObjectKey(session)),
     );
   }
 }

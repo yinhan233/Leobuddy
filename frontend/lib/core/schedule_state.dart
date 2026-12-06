@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'auth_state.dart';
+
 const softwareDesignTaskId = 'software-design-docs';
 const softwareDesignTaskTitle = '提交软工需求与概要设计';
 const defaultTeachingWeekId = '2025-12-01';
+final demoScheduleNow = DateTime.utc(2025, 12, 7, 4);
 
 class StudySlot {
   const StudySlot({
@@ -12,6 +15,9 @@ class StudySlot {
     required this.startMinute,
     required this.endMinute,
     required this.location,
+    this.title,
+    this.date,
+    this.weekId,
   });
 
   final String id;
@@ -20,6 +26,9 @@ class StudySlot {
   final int startMinute;
   final int endMinute;
   final String location;
+  final String? title;
+  final DateTime? date;
+  final String? weekId;
 
   bool get isValid =>
       startMinute >= 0 &&
@@ -53,22 +62,23 @@ class ScheduleDraft {
 class ScheduleDraftNotifier extends Notifier<ScheduleDraft> {
   @override
   ScheduleDraft build() {
+    ref.watch(authSessionProvider);
     return const ScheduleDraft(
       taskId: softwareDesignTaskId,
       taskTitle: softwareDesignTaskTitle,
       slots: [
         StudySlot(
-          id: 'thursday-evening',
-          weekday: DateTime.thursday,
-          dayLabel: '周四',
-          startMinute: 19 * 60,
-          endMinute: 21 * 60,
+          id: 'sunday-afternoon',
+          weekday: DateTime.sunday,
+          dayLabel: '周日',
+          startMinute: 14 * 60,
+          endMinute: 16 * 60,
           location: '第三综合楼',
         ),
         StudySlot(
-          id: 'saturday-evening',
-          weekday: DateTime.saturday,
-          dayLabel: '周六',
+          id: 'sunday-evening',
+          weekday: DateTime.sunday,
+          dayLabel: '周日',
           startMinute: 19 * 60,
           endMinute: 21 * 60,
           location: '第三综合楼',
@@ -109,7 +119,10 @@ class AdoptedStudyBlock {
 
 class AdoptedScheduleNotifier extends Notifier<List<AdoptedStudyBlock>> {
   @override
-  List<AdoptedStudyBlock> build() => const [];
+  List<AdoptedStudyBlock> build() {
+    ref.watch(authSessionProvider);
+    return const [];
+  }
 
   void adopt({
     required String taskId,

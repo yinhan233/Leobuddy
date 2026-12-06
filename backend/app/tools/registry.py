@@ -9,9 +9,11 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.db.models import Course, DDLTask, Memory, User
+from app.agent.memory_worker import active_memory_query, campus_time, effective_memories, memory_payload, upsert_memory_with_dedup
+from app.db.models import Course, DDLTask, User
 from app.services.hzau.campus_run import campus_run_provider
-from app.services.hzau.client import query_empty_rooms, query_exams, query_grades
+from app.services.hzau.client import portal_session_id, query_empty_rooms, query_exams, query_grades
+from app.services.hzau.private_services import query_southlake
 from app.services.hzau.extensions import query_dorm_power, search_library
 
 ToolHandler = Callable[[dict[str, Any], User, Session], Awaitable[dict[str, Any]] | dict[str, Any]]
@@ -95,68 +97,56 @@ class ToolRegistry:
         return result
 
 
-def _course_matches_week(week_type: str, week_no: int) -> bool:
-    wt = (week_type or "ALL").upper()
-    if wt == "ODD":
-        return week_no % 2 == 1
-    if wt == "EVEN":
-        return week_no % 2 == 0
-    return True
-
-
 async def _handle_query_courses(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
-    week_no = int(arguments.get("week_no", 14))
-    rows = (
-        db.query(Course)
-        .filter(
-            Course.user_id == user.user_id,
-            Course.start_week <= week_no,
-            Course.end_week >= week_no,
-        )
-        .order_by(Course.day_of_week, Course.section_start)
-        .all()
-    )
-    filtered = [c for c in rows if _course_matches_week(c.week_type, week_no)]
+    from app.api.schedule import get_weekly_schedule
+
+    week_no = arguments.get("week_no")
+    if week_no is not None:
+        week_no = int(week_no)
+        if not 1 <= week_no <= 20:
+            raise ValueError("教学周次应在 1 至 20 之间。")
+    weekly = get_weekly_schedule(week_no=week_no, user=user, db=db)
+    courses = weekly["courses"]
     return {
-        "week_no": week_no,
-        "count": len(filtered),
-        "courses": [
-            {
-                "course_id": c.course_id,
-                "course_name": c.course_name,
-                "teacher": c.teacher,
-                "location": c.location,
-                "day_of_week": c.day_of_week,
-                "section_start": c.section_start,
-                "section_end": c.section_end,
-                "week_type": c.week_type,
-            }
-            for c in filtered
-        ],
+        "week_no": weekly["week_no"],
+        "count": len(courses),
+        "courses": courses,
     }
 
 
 async def _handle_query_grades(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
     res = await query_grades(
-        session_id=str(arguments.get("session_id", "")),
+        session_id="" if user.is_demo else portal_session_id(user.user_id),
         xnm=str(arguments.get("xnm", "")),
         xqm=str(arguments.get("xqm", "")),
+        allow_mock=user.is_demo,
     )
     return res.model_dump()
 
 
 async def _handle_query_exams(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
     res = await query_exams(
-        session_id=str(arguments.get("session_id", "")),
+        session_id="" if user.is_demo else portal_session_id(user.user_id),
         xnm=str(arguments.get("xnm", "")),
         xqm=str(arguments.get("xqm", "")),
+        allow_mock=user.is_demo,
     )
     return res.model_dump()
 
 
 async def _handle_query_empty_rooms(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
+    if not user.is_demo:
+        from app.api.hzau import hzau_empty_rooms
+
+        return await hzau_empty_rooms(
+            session_id="", site_name=str(arguments.get("site_name") or ""),
+            date_str=str(arguments.get("date_str") or ""),
+            building=str(arguments.get("building") or ""),
+            day_of_week=int(arguments.get("day_of_week") or campus_time().isoweekday()),
+            section=str(arguments.get("section") or "9-10"), allow_mock=False, user=user,
+        )
     res = await query_empty_rooms(
-        session_id=str(arguments.get("session_id", "")),
+        session_id="",
         day_of_week=int(arguments.get("day_of_week", 1)),
         section=str(arguments.get("section", "9-10")),
         building=str(arguments.get("building", "")),
@@ -165,6 +155,8 @@ async def _handle_query_empty_rooms(arguments: dict[str, Any], user: User, db: S
 
 
 async def _handle_query_campus_run(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
+    if not user.is_demo:
+        return {"source": "HZAU_SOUTHLAKE_APP", "data": await query_southlake(user)}
     res = await campus_run_provider.fetch_summary(
         student_no=user.student_no,
         semester=str(arguments.get("semester", "2026-2027-1")),
@@ -173,6 +165,16 @@ async def _handle_query_campus_run(arguments: dict[str, Any], user: User, db: Se
 
 
 async def _handle_query_dorm_power(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
+    if not user.is_demo:
+        from app.api.hzau import hzau_dorm_power
+
+        return await hzau_dorm_power(
+            room_code=str(arguments.get("room_code") or ""),
+            building=str(arguments.get("build_name") or arguments.get("building") or ""),
+            floor=str(arguments.get("floor_name") or arguments.get("floor") or ""),
+            room=str(arguments.get("room_name") or arguments.get("room") or ""),
+            allow_mock=False, user=user, db=db,
+        )
     res = await query_dorm_power(
         building=str(arguments.get("building", "荟园6栋")),
         floor=str(arguments.get("floor", "3层")),
@@ -185,6 +187,11 @@ async def _handle_search_library(arguments: dict[str, Any], user: User, db: Sess
     keyword = str(arguments.get("keyword", "")).strip()
     if not keyword:
         raise ValueError("检索关键词 keyword 不能为空")
+    if not user.is_demo:
+        from app.api.hzau import hzau_library_search
+
+        return await hzau_library_search(keyword, str(arguments.get("search_type", "wrd")),
+                                         int(arguments.get("page", 1)), allow_mock=False)
     res = await search_library(
         keyword=keyword,
         search_type=str(arguments.get("search_type", "title")),
@@ -196,34 +203,24 @@ async def _handle_search_library(arguments: dict[str, Any], user: User, db: Sess
 async def _handle_query_user_memories(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
     category = str(arguments.get("category", "ALL")).upper()
     keyword = str(arguments.get("keyword", "")).strip()
-    q = db.query(Memory).filter(Memory.user_id == user.user_id)
-    if category != "ALL":
-        q = q.filter(Memory.category == category)
-    if keyword:
-        q = q.filter(Memory.content.contains(keyword))
-    mems = q.order_by(Memory.updated_at.desc()).all()
+    mems = effective_memories(active_memory_query(db, user.user_id).all())
     return {
         "memories": [
-            {
-                "memory_id": m.memory_id,
-                "category": m.category,
-                "content": m.content,
-                "source_type": m.source_type,
-            }
-            for m in mems
+            memory_payload(m) for m in mems
+            if (category == "ALL" or m.category == category) and (not keyword or keyword in m.content)
         ]
     }
 
 
 async def _handle_upsert_user_memory(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
-    from app.agent.memory_worker import upsert_memory_with_dedup
-
+    expiry = arguments.get("expires_at")
     return upsert_memory_with_dedup(
         db=db,
         user_id=user.user_id,
         category=str(arguments.get("category", "HABIT")),
         content=str(arguments.get("content", "")),
         source_type=str(arguments.get("source_type", "EXPLICIT")),
+        expires_at=datetime.fromisoformat(str(expiry)) if expiry else None,
     )
 
 
@@ -254,8 +251,8 @@ async def _handle_plan_study_schedule(arguments: dict[str, Any], user: User, db:
     estimated_minutes = int(arguments.get("estimated_minutes", 120))
     courses = db.query(Course).filter(Course.user_id == user.user_id).all()
     existing_blocks = db.query(StudyTimeBlock).filter(StudyTimeBlock.user_id == user.user_id).all()
-    memories = db.query(Memory).filter(Memory.user_id == user.user_id).all()
-    return generate_study_plan(
+    memories = active_memory_query(db, user.user_id).all()
+    plan = generate_study_plan(
         title=title,
         deadline=deadline,
         estimated_minutes=estimated_minutes,
@@ -263,6 +260,8 @@ async def _handle_plan_study_schedule(arguments: dict[str, Any], user: User, db:
         existing_blocks=existing_blocks,
         memories=memories,
     )
+    return {**plan, "task_data": {"title": title, "deadline": deadline.isoformat(),
+                                    "estimated_minutes": estimated_minutes}}
 
 
 async def _handle_list_ddl_tasks(arguments: dict[str, Any], user: User, db: Session) -> dict[str, Any]:
@@ -324,7 +323,7 @@ def build_default_registry() -> ToolRegistry:
         parameters={
             "type": "object",
             "properties": {
-                "week_no": {"type": "integer", "description": "教学周次（1-20），默认 14", "default": 14},
+                "week_no": {"type": "integer", "description": "教学周次（1-20），省略时为当前教学周"},
             },
         },
         handler=_handle_query_courses,
@@ -336,7 +335,6 @@ def build_default_registry() -> ToolRegistry:
         parameters={
             "type": "object",
             "properties": {
-                "session_id": {"type": "string", "description": "可选：CAS 登录后的会话 ID"},
                 "xnm": {"type": "string", "description": "学年，如 2025"},
                 "xqm": {"type": "string", "description": "学期代码（3=秋，12=春）"},
             },
@@ -350,7 +348,6 @@ def build_default_registry() -> ToolRegistry:
         parameters={
             "type": "object",
             "properties": {
-                "session_id": {"type": "string", "description": "可选：CAS 登录后的会话 ID"},
                 "xnm": {"type": "string", "description": "学年"},
                 "xqm": {"type": "string", "description": "学期代码"},
             },
@@ -364,7 +361,6 @@ def build_default_registry() -> ToolRegistry:
         parameters={
             "type": "object",
             "properties": {
-                "session_id": {"type": "string", "description": "可选：CAS 登录后的会话 ID"},
                 "day_of_week": {"type": "integer", "description": "星期几（1-7）", "default": 1},
                 "section": {"type": "string", "description": "节次，如 9-10", "default": "9-10"},
                 "building": {"type": "string", "description": "教学楼关键词，如 三综、四综、逸夫楼", "default": ""},
@@ -421,7 +417,7 @@ def build_default_registry() -> ToolRegistry:
     registry.register(
         name="query_user_memories",
         category="personal",
-        description="按分类或关键词检索用户的个人长期记忆（基础画像、学习习惯、近期目标）。",
+        description="按分类或关键词检索当前有效的个人记忆。",
         parameters={
             "type": "object",
             "properties": {
@@ -434,13 +430,14 @@ def build_default_registry() -> ToolRegistry:
     registry.register(
         name="upsert_user_memory",
         category="personal",
-        description="写入或更新一条用户个人长期记忆（自动按同分类去重）。",
+        description="写入或更新一条个人记忆，可指定有效期。",
         parameters={
             "type": "object",
             "properties": {
                 "category": {"type": "string", "enum": ["PROFILE", "HABIT", "GOAL"], "default": "HABIT"},
                 "content": {"type": "string", "description": "记忆内容（1-200字）"},
                 "source_type": {"type": "string", "enum": ["EXPLICIT", "IMPLICIT", "MANUAL"], "default": "EXPLICIT"},
+                "expires_at": {"type": "string", "format": "date-time", "description": "可选的 ISO 8601 到期时间"},
             },
             "required": ["content"],
         },

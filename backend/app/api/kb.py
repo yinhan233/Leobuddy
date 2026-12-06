@@ -12,7 +12,7 @@ from app.core.config import UPLOAD_DIR
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.db.models import KBDocument, User
-from app.services.kb_search import extract_document_text, search_dual_layer_kb
+from app.services.kb_search import PUBLIC_KB_DIR, extract_document_text, search_dual_layer_kb
 
 router = APIRouter(prefix="/api/kb", tags=["Knowledge Base"])
 
@@ -145,6 +145,26 @@ def search_kb(
         include_private=include_private,
         top_k=top_k,
     )
+
+
+@router.get("/public-documents/{filename}")
+def get_public_document(filename: str) -> dict[str, str]:
+    path = PUBLIC_KB_DIR / Path(filename).name
+    if filename != path.name or path.suffix.lower() not in {".md", ".txt"} or not path.is_file():
+        raise HTTPException(status_code=404, detail="资料不存在。")
+    return {"name": path.name, "text": extract_document_text(path)}
+
+
+@router.get("/documents/{doc_id}/text")
+def get_private_document(
+    doc_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    doc = db.query(KBDocument).filter(KBDocument.doc_id == doc_id, KBDocument.user_id == user.user_id).first()
+    if doc is None or not Path(doc.file_path).is_file():
+        raise HTTPException(status_code=404, detail="资料不存在或已删除。")
+    return {"name": doc.doc_name, "text": extract_document_text(Path(doc.file_path))}
 
 
 @router.delete("/documents/{doc_id}")

@@ -16,12 +16,10 @@ PUBLIC_KB_DIR = BACKEND_ROOT / "public_kb"
 
 PUBLIC_HZAU_RULES: list[dict[str, str]] = [
     {
-        "doc_title": "《华中农业大学本科生手册》学籍管理第28条",
-        "page_or_sec": "学籍管理第28条：缓考申请条件与流程",
-        "text": (
-            "缓考申请条件与流程：因病或特殊原因无法参加考试的，需在考前通过教务系统提交缓考申请"
-            "并附校医院诊断证明（或相关突发情况证明材料），经所在学院教学副院长审批后生效。"
-        ),
+        "doc_title": "华中农业大学本科课程考核管理办法",
+        "page_or_sec": "第十九条 · 缓考申请条件",
+        "source_url": "https://bksy.hzau.edu.cn/info/1043/4384.htm",
+        "text": "因病或其他特殊原因无法参加正常考试的学生，可以在考试前按要求申请缓考。",
     },
     {
         "doc_title": "《华中农业大学本科生手册》学籍管理第19条",
@@ -69,7 +67,7 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ALNUM_TOKEN_RE = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)?")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUERY_FILLER_RE = re.compile(
-    r"(请问|一下|怎么|如何|为什么|什么|哪些|多少|可以|能否|是否|应该|想要|想问|如果|的话|怎么办|[的了吗呢啊吧呀哦我你他她它])"
+    r"((?:请)?(?:查询|查找|检索)?(?:校规知识库|私有知识库|知识库)|请问|一下|怎么|如何|为什么|什么|哪些|多少|可以|能否|是否|应该|想要|想问|如果|的话|怎么办|[的了吗呢啊吧呀哦我你他她它])"
 )
 
 # 华农校园口语同义词扩展表（仅在命中明确校园口语意象时扩展，避免对虚构问题误触发）
@@ -103,6 +101,9 @@ class _CandidateChunk:
     title_alnum: set[str]
     full_bigrams: set[str]
     full_alnum: set[str]
+    source_url: str | None
+    source_file: str | None
+    document_id: str | None
 
 
 def _extract_cjk_bigrams(text: str, strip_fillers: bool = False) -> set[str]:
@@ -198,6 +199,9 @@ def _build_candidate(
     page_or_sec: str,
     text: str,
     source_type: Literal["PUBLIC", "PRIVATE"],
+    source_url: str | None = None,
+    source_file: str | None = None,
+    document_id: str | None = None,
 ) -> _CandidateChunk:
     header = f"{doc_title} {page_or_sec}"
     combined = f"{header} {text}"
@@ -210,6 +214,9 @@ def _build_candidate(
         title_alnum=_extract_alnum_tokens(header),
         full_bigrams=_extract_cjk_bigrams(combined),
         full_alnum=_extract_alnum_tokens(combined),
+        source_url=source_url,
+        source_file=source_file,
+        document_id=document_id,
     )
 
 
@@ -289,7 +296,16 @@ def _load_public_kb_entries() -> list[dict[str, str]]:
         def _flush() -> None:
             body = "\n".join(buf).strip()
             if body:
-                entries.append({"doc_title": doc_title, "page_or_sec": current_sec, "text": body})
+                source = re.match(r"^原文：\[([^\]]+)\]\((https://[^\s)]+)\)\s*\n", body)
+                entry = {
+                    "doc_title": source[1] if source else doc_title,
+                    "page_or_sec": current_sec,
+                    "text": body[source.end():] if source else body,
+                    "source_file": path.name,
+                }
+                if source:
+                    entry["source_url"] = source[2]
+                entries.append(entry)
 
         for line in raw.splitlines():
             stripped = line.strip()
@@ -335,6 +351,8 @@ def search_dual_layer_kb(
             page_or_sec=rule["page_or_sec"],
             text=rule["text"],
             source_type="PUBLIC",
+            source_url=rule.get("source_url"),
+            source_file=rule.get("source_file"),
         )
         for rule in public_entries
     ]
@@ -361,6 +379,7 @@ def search_dual_layer_kb(
                         page_or_sec=f"片段 {idx}",
                         text=chunk,
                         source_type="PRIVATE",
+                        document_id=doc.doc_id,
                     )
                 )
 
@@ -393,6 +412,10 @@ def search_dual_layer_kb(
                 "score": round(score, 3),
                 "snippet": _format_snippet(cand.text),
                 "source_type": cand.source_type,
+                "source_kind": "PRIVATE" if cand.document_id else "OFFICIAL" if cand.source_url else "PROJECT",
+                "source_url": cand.source_url,
+                "source_file": cand.source_file,
+                "document_id": cand.document_id,
             }
             for score, cand in matched
         ],

@@ -6,7 +6,9 @@ import 'package:leobuddy_app/core/shell_tab.dart';
 import 'package:leobuddy_app/core/theme/app_colors.dart';
 import 'package:leobuddy_app/core/theme/app_theme.dart';
 import 'package:leobuddy_app/screens/chat_workspace_screen.dart';
+import 'package:leobuddy_app/screens/campus_query_screen.dart';
 import 'package:leobuddy_app/screens/memory_hub_screen.dart';
+import 'package:leobuddy_app/screens/settings_screen.dart';
 import 'package:leobuddy_app/screens/schedule_board_screen.dart';
 
 const _wideSidebar = Key('wide-sidebar');
@@ -42,7 +44,11 @@ void _expectTab(ShellTab tab) {
     expect(find.byType(ScheduleBoardScreen), findsOneWidget);
     return;
   }
-  expect(find.byType(MemoryHubScreen), findsOneWidget);
+  if (tab == ShellTab.campus) {
+    expect(find.byType(CampusQueryScreen), findsOneWidget);
+    return;
+  }
+  expect(find.byType(SettingsScreen), findsOneWidget);
 }
 
 void main() {
@@ -119,9 +125,12 @@ void main() {
     await tester.pump();
     _expectTab(ShellTab.schedule);
 
-    await tester.tap(find.byKey(const Key('nav-memory')));
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pump();
-    _expectTab(ShellTab.memory);
+    _expectTab(ShellTab.settings);
+    await tester.tap(find.byKey(const Key('settings-memory')));
+    await tester.pump();
+    expect(find.byType(MemoryHubScreen), findsOneWidget);
   });
 
   testWidgets('tapping wide destinations shows the matching content',
@@ -132,9 +141,12 @@ void main() {
     await tester.pump();
     _expectTab(ShellTab.schedule);
 
-    await tester.tap(find.byKey(const Key('nav-memory')));
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pump();
-    _expectTab(ShellTab.memory);
+    _expectTab(ShellTab.settings);
+    await tester.tap(find.byKey(const Key('settings-memory')));
+    await tester.pump();
+    expect(find.byType(MemoryHubScreen), findsOneWidget);
   });
 
   testWidgets('selection survives resizing across both sides of the breakpoint',
@@ -148,12 +160,12 @@ void main() {
     expect(find.byKey(_narrowNavigation), findsNothing);
     _expectTab(ShellTab.schedule);
 
-    await tester.tap(find.byKey(const Key('nav-memory')));
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pump();
     await _resize(tester, const Size(600, 320));
     expect(find.byKey(_narrowNavigation), findsOneWidget);
     expect(find.byKey(_wideSidebar), findsNothing);
-    _expectTab(ShellTab.memory);
+    _expectTab(ShellTab.settings);
   });
 
   testWidgets('short wide layouts keep navigation and avatar available',

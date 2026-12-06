@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:url_launcher/link.dart';
 import 'package:leobuddy_app/core/adaptive_shell.dart';
 import 'package:leobuddy_app/core/memory_state.dart';
 import 'package:leobuddy_app/core/schedule_state.dart';
@@ -99,7 +100,8 @@ void main() {
     expect(blocks, hasLength(2));
     expect(blocks.map((block) => block.taskId).toSet(), {draft.taskId});
     expect(blocks.every((block) => block.slot.startMinute == 20 * 60), isTrue);
-    expect(blocks.map((block) => block.slot.weekday).toSet(), {4, 6});
+    expect(
+        blocks.map((block) => block.slot.weekday).toSet(), {DateTime.sunday});
   });
 
   test('demo memories have four basics and one stable recent goal', () {
@@ -120,7 +122,7 @@ void main() {
     await _pumpShell(tester);
     expect(find.byType(ToolDisclosure), findsOneWidget);
     expect(find.byType(MarkdownBody), findsOneWidget);
-    expect(find.byType(CitationPill), findsOneWidget);
+
     expect(find.byType(SchedulePreviewCard), findsOneWidget);
     expect(find.byType(MemoryUpdateHint), findsOneWidget);
 
@@ -130,20 +132,15 @@ void main() {
     expect(find.byKey(const Key('tool-arguments')), findsOneWidget);
     expect(find.textContaining('"top_k": 4'), findsOneWidget);
 
-    await tester.ensureVisible(find.byKey(const Key('citation-pill')));
-    await tester.tap(find.byKey(const Key('citation-pill')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('citation-popover')), findsOneWidget);
-    expect(find.textContaining('演示索引（未核实）'), findsOneWidget);
-    expect(find.textContaining('条号：第十九条'), findsOneWidget);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
+    final citations = tester.widgetList<Link>(find.byType(Link));
+    expect(
+        citations.map((link) => link.uri?.host), contains('bksy.hzau.edu.cn'));
 
     await tester.ensureVisible(find.byKey(const Key('edit-schedule')));
     await tester.tap(find.byKey(const Key('edit-schedule')));
     await tester.pump();
     await tester.enterText(
-      find.byKey(const Key('schedule-time-周四')),
+      find.byKey(const Key('schedule-time-sunday-afternoon')),
       '21:00-19:00',
     );
     await tester.tap(find.byKey(const Key('save-schedule-edit')));
@@ -151,12 +148,12 @@ void main() {
     expect(find.textContaining('结束时间晚于开始时间'), findsOneWidget);
 
     await tester.enterText(
-      find.byKey(const Key('schedule-time-周四')),
-      '20:00-22:00',
+      find.byKey(const Key('schedule-time-sunday-afternoon')),
+      '16:00-18:00',
     );
     await tester.tap(find.byKey(const Key('save-schedule-edit')));
     await tester.pump();
-    expect(find.textContaining('20:00-22:00 · 第三综合楼'), findsOneWidget);
+    expect(find.textContaining('16:00-18:00 · 第三综合楼'), findsOneWidget);
     await tester.tap(find.byKey(const Key('adopt-schedule')));
     await tester.pump();
     expect(find.text('已写入周课表'), findsOneWidget);
@@ -168,7 +165,7 @@ void main() {
     await tester.pump();
     expect(
       _widgetContainer(tester).read(selectedShellTabProvider),
-      ShellTab.memory,
+      ShellTab.settings,
     );
   });
 
@@ -186,7 +183,8 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('send-message-button')));
     await tester.pump();
-    expect(find.textContaining('未调用在线模型或后端服务'), findsOneWidget);
+    expect(find.textContaining('未调用在线模型或后端服务', findRichText: true),
+        findsOneWidget);
 
     await tester.enterText(
       find.byKey(const Key('chat-draft-field')),

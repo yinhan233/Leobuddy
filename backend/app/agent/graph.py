@@ -5,7 +5,7 @@ import base64
 import json
 import time
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -13,12 +13,11 @@ import httpx
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
+from app.agent.memory_worker import campus_time, describe_memories, recall_memories
 from app.api.settings import resolve_effective_llm_config
 from app.core.config import UPLOAD_DIR, settings
 from app.db.models import ChatMessage, Memory, User
 from app.mcp_client.bridge import mcp_bridge
-
-CST = timezone(timedelta(hours=8))
 
 _POLICY_KEYWORDS: tuple[str, ...] = (
     "缓考",
@@ -32,7 +31,7 @@ _POLICY_KEYWORDS: tuple[str, ...] = (
     "补考",
     "重修",
 )
-_PLAN_KEYWORDS: tuple[str, ...] = ("排进", "排程", "安排时间", "规划时间")
+_PLAN_KEYWORDS: tuple[str, ...] = ("排进", "排程", "安排时间", "规划时间", "帮我排")
 _VISION_MODEL_HINTS: tuple[str, ...] = (
     "vision",
     "-vl",
@@ -72,8 +71,11 @@ def _is_vision_capable(model_name: str) -> bool:
 
 
 def _build_system_prompt(user: User, memories: list[Memory]) -> str:
-    now_str = datetime.now(CST).strftime("%Y-%m-%d %H:%M (UTC+8)")
-    mem_lines = [f"- [{m.category}] {m.content}" for m in memories]
+    now_str = campus_time().strftime("%Y-%m-%d %H:%M (UTC+8)")
+    mem_lines = [
+        f"- [{m.category}] {m.content}" + (f"（有效至 {m.expires_at:%Y-%m-%d %H:%M}）" if m.expires_at else "")
+        for m in memories
+    ]
     mem_block = "\n".join(mem_lines) if mem_lines else "- 暂无已记录偏好"
     return (
         f"你是面向华中农业大学在校生的个人校园生活智能体 LeoBuddy（狮搭）。\n"
@@ -84,7 +86,8 @@ def _build_system_prompt(user: User, memories: list[Memory]) -> str:
         f"1. 询问学校规章制度、学籍管理、培养方案、缓考/休学/转专业/补考/重修等政策时，必须优先调用 `campus_rag_search` 检索校规与私有知识库后作答；\n"
         f"2. 要求将任务排进课表或规划学习时间时，必须依次调用 `extract_ddl_from_text` 和 `plan_study_schedule` 生成无冲突排程方案；\n"
         f"3. 查询实时校园数据（成绩、考试、课表、空闲教室、南湖跑/校园跑、寝室电量、图书馆藏书、校车、校园网等）时，优先调用对应的 `campus_*` 工具（或兼容校园查询工具）；\n"
-        f"4. 用户要求记住偏好或表达个人习惯时，调用 `upsert_user_memory` / `query_user_memories`。"
+        f"   根据实际查询结果回答。账号会话失效、连接失败或查询无记录时，直接报告该状态。\n"
+        f"4. 当前个人偏好以有效记忆和用户本轮明确表达为准，历史消息里的偏好只作为历史信息。"
     )
 
 
@@ -226,8 +229,6 @@ class LeoBuddyGraph:
             except Exception as exc:
                 res = {"error": str(exc)}
             ev: dict[str, Any] = {"tool": tool_name, "arguments": args}
-            if tool_name == "upsert_user_memory" and isinstance(res, dict) and "memory_id" in res:
-                ev["memory_id"] = res.get("memory_id")
             tool_events.append(ev)
             executed_tools.add(tool_name)
             return res if isinstance(res, dict) else {"data": res}
@@ -241,8 +242,10 @@ class LeoBuddyGraph:
                 ]
                 summary_parts.append(
                     f"**成绩查询结果**（{res.get('academic_year', '')} 第{res.get('semester', '')}学期，加权绩点 `{res.get('weighted_gpa', '')}`）：\n"
-                    + "\n".join(lines)
+                    + ("\n".join(lines) or "暂无成绩记录。")
                 )
+            elif res and res.get("error"):
+                summary_parts.append(f"成绩查询暂不可用。{res['error']}")
 
         if any(k in lower_p for k in ("考试", "考场", "期末")) and "hzau_query_exams" not in executed_tools:
             res = await _invoke("hzau_query_exams", {})
@@ -251,7 +254,9 @@ class LeoBuddyGraph:
                     f"- {e['course_name']}：{e['exam_time']} @ {e['location']}（座位 {e.get('seat_no') or '待定'}）"
                     for e in res["exams"]
                 ]
-                summary_parts.append("**考试安排**：\n" + "\n".join(lines))
+                summary_parts.append("**考试安排**：\n" + ("\n".join(lines) or "暂无考试安排。"))
+            elif res and res.get("error"):
+                summary_parts.append(f"考试查询暂不可用。{res['error']}")
 
         if any(k in lower_p for k in ("南湖跑", "校园跑", "跑步", "体育", "里程")) and "hzau_query_campus_run" not in executed_tools:
             res = await _invoke("hzau_query_campus_run", {})
@@ -260,6 +265,10 @@ class LeoBuddyGraph:
                     f"**本学期校园跑进度**：已完成 `{res['completed_km']} / {res['target_km']} km`"
                     f"（{res['progress_percent']}%，有效次数 {res['completed_runs']}/{res['target_runs']} 次，剩余 {res['remaining_km']} km）。"
                 )
+            elif res and res.get("data") is not None:
+                summary_parts.append("**南湖跑**：\n" + str(res["data"]))
+            elif res and res.get("error"):
+                summary_parts.append(f"南湖跑查询暂不可用。{res['error']}")
 
         if any(k in lower_p for k in ("电费", "电量", "寝室")) and "hzau_query_dorm_power" not in executed_tools:
             res = await _invoke("hzau_query_dorm_power", {})
@@ -267,6 +276,10 @@ class LeoBuddyGraph:
                 summary_parts.append(
                     f"**寝室电量**：{res['building']} {res['room']} 剩余 `{res['remaining_kwh']} kWh`（预计可用 {res['estimated_days']} 天）。"
                 )
+            elif res and res.get("data") is not None:
+                summary_parts.append("**寝室电量**：\n" + str(res["data"]))
+            elif res and res.get("error"):
+                summary_parts.append(f"寝室电量暂不可查询。{res['error']}")
 
         if any(k in lower_p for k in ("图书", "借书", "馆藏")) and "hzau_search_library" not in executed_tools:
             res = await _invoke("hzau_search_library", {"keyword": prompt})
@@ -289,7 +302,7 @@ class LeoBuddyGraph:
             and any(k in lower_p for k in ("课表", "上课", "课程"))
             and "hzau_query_courses" not in executed_tools
         ):
-            res = await _invoke("hzau_query_courses", {"week_no": 14})
+            res = await _invoke("hzau_query_courses", {})
             if res and "courses" in res:
                 lines = [
                     f"- 周{c['day_of_week']} 第{c['section_start']}-{c['section_end']}节：{c['course_name']} @ {c['location']}"
@@ -297,7 +310,7 @@ class LeoBuddyGraph:
                 ]
                 summary_parts.append(f"**本周课表（共 {res['count']} 门）**：\n" + ("\n".join(lines) if lines else "暂无课程记录"))
 
-        if any(k in prompt for k in _POLICY_KEYWORDS) and not citations:
+        if any(k in prompt for k in (*_POLICY_KEYWORDS, "知识库")) and not citations:
             rag_res = await _invoke(
                 "campus_rag_search",
                 {"query": prompt, "include_private": True, "top_k": 4},
@@ -317,7 +330,7 @@ class LeoBuddyGraph:
             else:
                 plan_title = prompt[:40]
                 plan_deadline = (
-                    (datetime.now() + timedelta(days=3))
+                    (campus_time() + timedelta(days=3))
                     .replace(hour=22, minute=0, second=0, microsecond=0)
                     .isoformat()
                 )
@@ -335,14 +348,8 @@ class LeoBuddyGraph:
                 plan_proposal = plan_res
                 summary_parts.append(_format_plan_summary(plan_title, plan_res))
 
-        if (prompt.startswith("记住") or "帮我记住" in prompt) and "upsert_user_memory" not in executed_tools:
-            fact = prompt.replace("帮我记住", "").replace("记住", "", 1).strip(" ，,：:")
-            if fact:
-                await _invoke(
-                    "upsert_user_memory",
-                    {"category": "HABIT", "content": fact, "source_type": "EXPLICIT"},
-                )
-                summary_parts.append(f"已为您记住：**{fact}**。")
+        if not summary_parts and any(word in prompt for word in ("记得", "记忆", "我常去", "我的偏好")):
+            summary_parts.append(describe_memories(db, user.user_id, prompt))
 
         if data_url or image_id:
             img_label = Path(image_id).name if image_id else "附件图片"
@@ -404,7 +411,7 @@ class LeoBuddyGraph:
             else:
                 plan_title = prompt[:40]
                 plan_deadline = (
-                    (datetime.now() + timedelta(days=3))
+                    (campus_time() + timedelta(days=3))
                     .replace(hour=22, minute=0, second=0, microsecond=0)
                     .isoformat()
                 )
@@ -441,13 +448,7 @@ class LeoBuddyGraph:
             if event_queue is not None:
                 await event_queue.put((event, payload))
 
-        memories = (
-            db.query(Memory)
-            .filter(Memory.user_id == user.user_id)
-            .order_by(Memory.updated_at.desc())
-            .limit(8)
-            .all()
-        )
+        memories = recall_memories(db, user.user_id, prompt)
         llm_cfg = resolve_effective_llm_config(user, db)
         data_url = self.load_image_data_url(image_id)
         history_msgs = self.load_recent_history(db, session_id=session_id, limit=10, current_prompt=prompt)
@@ -470,7 +471,8 @@ class LeoBuddyGraph:
             user_content = prompt
 
         system_prompt = _build_system_prompt(user, memories)
-        tools = mcp_bridge.list_tools()
+        tools = [tool for tool in mcp_bridge.list_tools() if tool["function"]["name"] != "upsert_user_memory"]
+        available_tools = {tool["function"]["name"] for tool in tools}
 
         async def reason_node(state: AgentGraphState) -> dict[str, Any]:
             step = state.get("step", 0) + 1
@@ -558,6 +560,8 @@ class LeoBuddyGraph:
                 await _emit("tool_call", {"tool": t_name, "status": "running", "arguments": parsed_args})
                 t0 = time.perf_counter()
                 try:
+                    if t_name not in available_tools:
+                        raise ValueError("当前对话未提供这个工具")
                     t_res = await mcp_bridge.call_tool(t_name, parsed_args, user, db)
                 except Exception as exc:
                     t_res = {"error": str(exc)}
@@ -568,8 +572,6 @@ class LeoBuddyGraph:
                 )
 
                 ev: dict[str, Any] = {"tool": t_name, "arguments": parsed_args, "duration_ms": dur_ms}
-                if t_name == "upsert_user_memory" and isinstance(t_res, dict) and "memory_id" in t_res:
-                    ev["memory_id"] = t_res.get("memory_id")
                 tool_events.append(ev)
 
                 if t_name == "campus_rag_search" and isinstance(t_res, dict) and t_res.get("citations"):

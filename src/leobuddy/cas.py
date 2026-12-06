@@ -8,7 +8,7 @@ import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin
-from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .crypto import encrypt_cas_password
 
@@ -30,12 +30,13 @@ class _NoRedirectHandler(HTTPRedirectHandler):
 class CasSession:
     """维护 CAS 全局 TGC 与各校内子系统会话 Cookie 的轻量客户端。"""
 
-    def __init__(self, timeout: float = 20.0) -> None:
+    def __init__(self, timeout: float = 20.0, *, trust_env: bool = True) -> None:
         self.timeout = timeout
         self.cookie_jar = cookielib.CookieJar()
-        self.opener = build_opener(HTTPCookieProcessor(self.cookie_jar))
+        proxy_handlers = [] if trust_env else [ProxyHandler({})]
+        self.opener = build_opener(*proxy_handlers, HTTPCookieProcessor(self.cookie_jar))
         self._no_redirect_opener = build_opener(
-            HTTPCookieProcessor(self.cookie_jar), _NoRedirectHandler()
+            *proxy_handlers, HTTPCookieProcessor(self.cookie_jar), _NoRedirectHandler()
         )
         self.username: str = ""
         self.logged_in: bool = False

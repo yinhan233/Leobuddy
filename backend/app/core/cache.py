@@ -42,3 +42,5 @@ class MemoryTTLCache:
 
 plan_draft_cache = MemoryTTLCache(default_ttl=1800)
 hzau_session_cache = MemoryTTLCache(default_ttl=600)
+hzau_user_sessions = MemoryTTLCache(default_ttl=1800)
+revoked_access_tokens = MemoryTTLCache()

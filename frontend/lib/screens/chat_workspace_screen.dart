@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import '../core/api_client.dart';
+import '../core/auth_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import '../features/chat/chat_message_widgets.dart';
@@ -25,7 +27,6 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
 
   bool _syncingDraft = false;
   bool _pickingFile = false;
-  bool _drawerOpen = false;
   String? _fileError;
 
   @override
@@ -39,7 +40,6 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
 
   @override
   void dispose() {
-    _saveScrollOffset();
     _draftController
       ..removeListener(_updateDraft)
       ..dispose();
@@ -86,13 +86,18 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
         ref.read(chatWorkspaceProvider).conversations.firstWhere(
               (conversation) => conversation.id == conversationId,
             );
+    _syncDraft(conversation.draft);
+    _restoreScroll(conversationId);
+  }
+
+  void _syncDraft(String draft) {
+    if (_draftController.text == draft) return;
     _syncingDraft = true;
     _draftController.value = TextEditingValue(
-      text: conversation.draft,
-      selection: TextSelection.collapsed(offset: conversation.draft.length),
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
     );
     _syncingDraft = false;
-    _restoreScroll(conversationId);
   }
 
   void _selectConversation(String id) {
@@ -113,7 +118,7 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
 
   void _sendMessage() {
     ref.read(chatWorkspaceProvider.notifier).sendCurrent();
-    _draftController.clear();
+    if (ref.read(accountApiProvider) == null) _draftController.clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scrollController.hasClients) {
         _scrollController.animateTo(
@@ -129,6 +134,19 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
     if (_pickingFile) {
       return;
     }
+    final online = ref.read(accountApiProvider) != null;
+    if (online &&
+        target == _FileTarget.draftImage &&
+        ref
+            .read(chatWorkspaceProvider)
+            .selectedConversation
+            .pendingAttachments
+            .any(
+              (file) => file.kind == ChatAttachmentKind.image,
+            )) {
+      setState(() => _fileError = '每条消息可发送一张图片。');
+      return;
+    }
     setState(() {
       _pickingFile = true;
       _fileError = null;
@@ -137,19 +155,17 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
       final group = switch (target) {
         _FileTarget.draftImage => const XTypeGroup(
             label: '通知图片',
-            extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'],
+            extensions: ['png', 'jpg', 'jpeg', 'webp'],
             mimeTypes: [
               'image/png',
               'image/jpeg',
-              'image/gif',
               'image/webp',
-              'image/bmp',
             ],
             uniformTypeIdentifiers: ['public.image'],
           ),
         _ => const XTypeGroup(
             label: 'PDF 或 Markdown 文档',
-            extensions: ['pdf', 'md', 'markdown'],
+            extensions: ['pdf', 'md', 'txt'],
             mimeTypes: ['application/pdf', 'text/markdown', 'text/plain'],
             uniformTypeIdentifiers: [
               'com.adobe.pdf',
@@ -164,14 +180,19 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
       final parts = file.name.split('.');
       final extension = parts.length > 1 ? parts.last.toLowerCase() : '';
       final allowedExtensions = target == _FileTarget.draftImage
-          ? const {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}
-          : const {'pdf', 'md', 'markdown'};
+          ? const {'png', 'jpg', 'jpeg', 'webp'}
+          : const {'pdf', 'md', 'txt'};
       if (!allowedExtensions.contains(extension)) {
         setState(() {
           _fileError = target == _FileTarget.draftImage
-              ? '请选择 PNG、JPG、GIF、WebP 或 BMP 图片。'
-              : '仅支持 PDF 或 MD 文档。';
+              ? '请选择 PNG、JPG 或 WebP 图片。'
+              : '请选择 PDF、Markdown 或 TXT 文档。';
         });
+        return;
+      }
+      final limit = target == _FileTarget.draftImage ? 10 : 20;
+      if (await file.length() > limit * 1024 * 1024) {
+        if (mounted) setState(() => _fileError = '文件大小需在 $limit MB 以内。');
         return;
       }
       final bytes = await file.readAsBytes();
@@ -193,11 +214,11 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
             kind: ChatAttachmentKind.document,
           );
         case _FileTarget.knowledgeDocument:
-          notifier.addKnowledgeDocument(name: file.name, bytes: bytes);
+          await notifier.addKnowledgeDocument(name: file.name, bytes: bytes);
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        setState(() => _fileError = '无法读取所选文件，请重试。');
+        setState(() => _fileError = apiErrorMessage(error));
       }
     } finally {
       if (mounted) {
@@ -212,10 +233,27 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
       chatWorkspaceProvider.select((state) => state.selectedConversationId),
       (previous, next) => _syncConversation(next),
     );
+    if (ref.watch(accountApiProvider) != null) {
+      ref.listen(
+          chatWorkspaceProvider
+              .select((state) => state.selectedConversation.draft),
+          (_, next) => _syncDraft(next));
+      ref.listen(
+          chatWorkspaceProvider
+              .select((state) => state.selectedConversation.messages), (_, __) {
+        if (!_scrollController.hasClients) return;
+        if (_scrollController.position.extentAfter > 160) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scrollController.hasClients) {
+            _scrollController
+                .jumpTo(_scrollController.position.maxScrollExtent);
+          }
+        });
+      });
+    }
     final state = ref.watch(chatWorkspaceProvider);
     final conversation = state.selectedConversation;
-    if (widget.wideLayout && _drawerOpen) {
-      _drawerOpen = false;
+    if (widget.wideLayout) {
       return Scaffold(
         key: const Key('chat-workspace'),
         backgroundColor: AppColors.canvas,
@@ -267,7 +305,6 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
               ),
             ),
           ),
-          onDrawerChanged: (open) => _drawerOpen = open,
           body: KeyedSubtree(
             key: const Key('chat-workspace'),
             child: _buildConversation(conversation),
@@ -278,6 +315,7 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
   }
 
   Widget _buildConversation(ChatConversation conversation) {
+    final workspace = ref.watch(chatWorkspaceProvider);
     final horizontalPadding = widget.wideLayout ? AppSpacing.lg : AppSpacing.md;
     return ColoredBox(
       color: AppColors.canvas,
@@ -288,6 +326,8 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
             narrow: !widget.wideLayout,
             onOpenDrawer: () => _narrowScaffoldKey.currentState?.openDrawer(),
           ),
+          if (workspace.sendingId == conversation.id || !conversation.loaded)
+            const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
@@ -315,10 +355,12 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
                           const SizedBox(height: AppSpacing.md),
                       itemBuilder: (context, index) {
                         if (conversation.messages.isEmpty) {
-                          return const Padding(
-                            padding: EdgeInsets.only(top: AppSpacing.xl),
+                          return Padding(
+                            padding: const EdgeInsets.only(top: AppSpacing.xl),
                             child: Text(
-                              '新对话已准备好，输入内容即可开始。',
+                              conversation.loaded
+                                  ? '新对话已准备好，输入内容即可开始。'
+                                  : workspace.error ?? '正在读取历史对话…',
                               textAlign: TextAlign.center,
                               style: AppTextStyles.body,
                             ),
@@ -349,10 +391,12 @@ class _ChatWorkspaceScreenState extends ConsumerState<ChatWorkspaceScreen> {
                 child: _ChatInputDock(
                   controller: _draftController,
                   attachments: conversation.pendingAttachments,
-                  canSend: conversation.draft.trim().isNotEmpty ||
-                      conversation.pendingAttachments.isNotEmpty,
+                  canSend: workspace.sendingId == null &&
+                      conversation.loaded &&
+                      (conversation.draft.trim().isNotEmpty ||
+                          conversation.pendingAttachments.isNotEmpty),
                   pickingFile: _pickingFile,
-                  fileError: _fileError,
+                  fileError: _fileError ?? workspace.error,
                   onSend: _sendMessage,
                   onPickImage: () => _pickFile(_FileTarget.draftImage),
                   onPickDocument: () => _pickFile(_FileTarget.draftDocument),

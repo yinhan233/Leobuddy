@@ -14,7 +14,17 @@ from sqlalchemy.orm import Session
 
 from app.core.config import BACKEND_ROOT, settings
 from app.db.models import User
+from app.services.hzau.private_services import PORTAL_TOOL_METHODS, query_portal_service
 from app.tools.registry import tool_registry
+
+ACCOUNT_TOOL_ALIASES = {
+    "campus_scores": "hzau_query_grades",
+    "campus_exams": "hzau_query_exams",
+    "campus_timetable": "hzau_query_courses",
+    "campus_southlake_run": "hzau_query_campus_run",
+    "campus_dorm_power_value": "hzau_query_dorm_power",
+}
+AUTH_TOOLS = {"campus_login_app", "campus_send_sms_code", "campus_submit_sms_code"}
 
 
 class StdioMCPClient:
@@ -180,7 +190,7 @@ class MCPClientBridge:
         seen = {t["function"]["name"] for t in merged}
         for ext in ext_schemas:
             name = ext["function"]["name"]
-            if name not in seen:
+            if name not in seen and name not in AUTH_TOOLS:
                 merged.append(ext)
                 seen.add(name)
         return merged
@@ -237,6 +247,25 @@ class MCPClientBridge:
         user: User,
         db: Session,
     ) -> dict[str, Any]:
+        if tool_name in AUTH_TOOLS:
+            raise ValueError("请在校园查询中连接狮山有你。")
+        if tool_name in PORTAL_TOOL_METHODS:
+            portal_args = {}
+            if tool_name == "campus_health_test_scores":
+                portal_args["year"] = str(arguments.get("year", ""))
+            elif tool_name == "campus_leave_services":
+                portal_args["keyword"] = str(arguments.get("keyword", "请假"))
+            data = await query_portal_service(tool_name, user, **portal_args)
+            return {"source": "HZAU_CAS", "data": data}
+        if tool_name in ACCOUNT_TOOL_ALIASES:
+            scoped = dict(arguments)
+            if tool_name in {"campus_scores", "campus_exams"}:
+                scoped["xnm"] = "" if scoped.get("xnm") == "0" else scoped.get("xnm", "")
+                scoped["xqm"] = {"0": "", "1": "3", "2": "12"}.get(scoped.get("xqm"), scoped.get("xqm", ""))
+            return await tool_registry.invoke(ACCOUNT_TOOL_ALIASES[tool_name], scoped, user, db)
+        if tool_name == "campus_payment_entries":
+            arguments = {**arguments, "resolve_network_links": False}
+
         mode = settings.mcp_transport.lower()
         if mode == "stdio" and self._stdio_client.has_tool(tool_name):
             return await asyncio.to_thread(self._stdio_client.call_tool_sync, tool_name, arguments)

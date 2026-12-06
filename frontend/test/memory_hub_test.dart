@@ -1,8 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:leobuddy_app/core/api_client.dart';
+import 'package:leobuddy_app/core/auth_state.dart';
 import 'package:leobuddy_app/core/memory_state.dart';
 import 'package:leobuddy_app/core/theme/app_theme.dart';
+import 'package:leobuddy_app/features/chat/chat_state.dart';
 import 'package:leobuddy_app/screens/memory_hub_screen.dart';
 
 ProviderContainer _container() {
@@ -28,6 +35,108 @@ Future<void> _pumpMemory(WidgetTester tester, {bool wide = false}) async {
 }
 
 void main() {
+  testWidgets('an expired online memory can be renewed as a permanent memory',
+      (tester) async {
+    final Json memory = {
+      'memory_id': 41,
+      'category': 'HABIT',
+      'content': '这周先去四综自习',
+      'source_type': 'EXPLICIT',
+      'updated_at': '2000-01-01T12:00:00',
+      'expires_at': '2000-01-02T00:00:00+08:00',
+    };
+    Json? revision;
+    final api = ApiClient(MockClient((request) async {
+      if (request.method == 'PUT') {
+        expect(request.url.path, '/api/memories/41');
+        revision = jsonDecode(request.body) as Json;
+        memory['expires_at'] = revision!['expires_at'];
+      }
+      final payload = request.method == 'GET' ? [memory] : memory;
+      return http.Response.bytes(utf8.encode(jsonEncode(payload)), 200);
+    }), 'http://test.local');
+    addTearDown(api.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [accountApiProvider.overrideWithValue(api)],
+      child: MaterialApp(
+          theme: AppTheme.light,
+          home: const MemoryHubScreen(wideLayout: false)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('已过期'), findsOneWidget);
+    expect(find.text('到期 2000-01-02 00:00（北京时间）'), findsOneWidget);
+
+    final edit = find.byKey(const Key('edit-memory-41'));
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pump();
+    final makePermanent = find.text('改为长期有效');
+    await tester.ensureVisible(makePermanent);
+    await tester.tap(makePermanent);
+    await tester.pump();
+    final save = find.byKey(const Key('save-memory-edit-41'));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(revision, containsPair('expires_at', null));
+    expect(find.text('已过期'), findsNothing);
+    expect(find.text('这周先去四综自习'), findsOneWidget);
+  });
+
+  test('a chat forget event refreshes the current account memory list',
+      () async {
+    final memory = {
+      'action': 'DELETED',
+      'memory_id': 41,
+      'category': 'HABIT',
+      'content': '临时去四综自习',
+      'source_type': 'EXPLICIT',
+      'updated_at': '2000-01-01T00:00:00',
+    };
+    var deleted = false;
+    final api = ApiClient(MockClient((request) async {
+      if (request.url.path == '/api/chat/stream') {
+        deleted = true;
+        return http.Response.bytes(
+          utf8.encode('event: token\ndata: {"text":"已遗忘"}\n\n'
+              'event: memory_updated\ndata: ${jsonEncode({
+                'count': 1,
+                'items': [memory]
+              })}\n\n'
+              'event: done\ndata: {"status":"ok"}\n\n'),
+          200,
+          headers: {'x-session-id': 'test-session'},
+        );
+      }
+      final payload = switch (request.url.path) {
+        '/api/chat/sessions' => {'sessions': []},
+        '/api/kb/documents' => {'documents': []},
+        '/api/memories' => [if (!deleted) memory],
+        _ => throw StateError('Unexpected ${request.url.path}'),
+      };
+      return http.Response.bytes(utf8.encode(jsonEncode(payload)), 200);
+    }), 'http://test.local');
+    addTearDown(api.close);
+    final container = ProviderContainer(
+        overrides: [accountApiProvider.overrideWithValue(api)]);
+    addTearDown(container.dispose);
+    await container.read(memoryStoreProvider.notifier).refresh();
+    expect(container.read(memoriesProvider).single.id, '41');
+
+    final chat = container.read(chatWorkspaceProvider.notifier);
+    chat.updateDraft('忘掉这条临时偏好');
+    await chat.sendCurrent();
+    final reply = container
+        .read(chatWorkspaceProvider)
+        .selectedConversation
+        .messages
+        .last;
+    expect(reply.forgottenMemoryCount, 1);
+    expect(reply.memoryCount, 0);
+    expect(container.read(memoriesProvider), isEmpty);
+  });
+
   test('shared initial memories stay five records in two-two-one categories',
       () {
     final container = _container();

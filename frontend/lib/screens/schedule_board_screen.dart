@@ -1,12 +1,17 @@
 import 'dart:math' as math;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:lucide_icons/lucide_icons.dart';
 
+import '../core/api_client.dart';
+import '../core/auth_state.dart';
 import '../core/schedule_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
+import '../features/schedule/online_plan_card.dart';
 import '../features/schedule/schedule_board_state.dart';
 import '../features/schedule/schedule_grid.dart';
 
@@ -39,22 +44,29 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
   }
 
   Future<void> _openSyncDialog() {
+    final online = ref.read(accountApiProvider) != null;
     return showDialog<void>(
       context: context,
-      builder: (context) => const _SyncDialog(),
+      builder: (context) =>
+          online ? const _OnlineSyncDialog() : const _SyncDialog(),
     );
   }
 
   Future<void> _openAddTodoDialog() {
     return showDialog<void>(
       context: context,
-      builder: (context) => _AddTodoDialog(
-        initialWeekId: ref.read(scheduleBoardProvider).selectedWeekId,
-      ),
+      builder: (context) => const _AddTodoDialog(),
     );
   }
 
   Future<void> _openFreeSlotsDialog(DdlItem todo) async {
+    final api = ref.read(accountApiProvider);
+    if (api != null) {
+      return showDialog<void>(
+        context: context,
+        builder: (context) => _OnlineTodoPlan(api: api, todo: todo),
+      );
+    }
     final slots = ref.read(scheduleBoardProvider.notifier).findFreeSlots(
           todo.id,
         );
@@ -67,15 +79,29 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
     );
   }
 
+  Future<void> _toggleTodo(String id) async {
+    try {
+      await ref.read(scheduleBoardProvider.notifier).toggleTodo(id);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(apiErrorMessage(error))));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final board = ref.watch(scheduleBoardProvider);
-    final adopted = ref.watch(adoptedScheduleBlocksProvider);
+    final adopted = [
+      ...board.studyBlocks,
+      ...ref.watch(adoptedScheduleBlocksProvider)
+    ];
     final week = board.selectedWeek;
     final todos = board.selectedTodos;
     final weekIndex = board.weeks.indexWhere((item) => item.id == week.id);
 
-    return ColoredBox(
+    final screen = ColoredBox(
       key: const Key('schedule-board-screen'),
       color: AppColors.canvas,
       child: LayoutBuilder(
@@ -109,9 +135,7 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
                     adoptedBlocks: adopted,
                     narrow: false,
                     onAdd: _openAddTodoDialog,
-                    onToggle: (id) {
-                      ref.read(scheduleBoardProvider.notifier).toggleTodo(id);
-                    },
+                    onToggle: _toggleTodo,
                     onFindSlots: _openFreeSlotsDialog,
                   ),
                 ),
@@ -140,7 +164,7 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
               ),
               Expanded(
                 child: switch (_section) {
-                  _ScheduleSection.schedule => _ScheduleGridPane(
+                  _ScheduleSection.schedule => _NarrowSchedule(
                       week: week,
                       adoptedBlocks: adopted,
                     ),
@@ -150,9 +174,7 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
                       adoptedBlocks: adopted,
                       narrow: true,
                       onAdd: _openAddTodoDialog,
-                      onToggle: (id) {
-                        ref.read(scheduleBoardProvider.notifier).toggleTodo(id);
-                      },
+                      onToggle: _toggleTodo,
                       onFindSlots: _openFreeSlotsDialog,
                     ),
                 },
@@ -161,6 +183,20 @@ class _ScheduleBoardScreenState extends ConsumerState<ScheduleBoardScreen> {
           );
         },
       ),
+    );
+    if (!board.loading && board.error == null) return screen;
+    return Column(
+      children: [
+        if (board.loading) const LinearProgressIndicator(minHeight: 2),
+        if (board.error case final error?)
+          MaterialBanner(
+            content: Text(error),
+            actions: [
+              TextButton(onPressed: _openSyncDialog, child: const Text('同步课表'))
+            ],
+          ),
+        Expanded(child: screen),
+      ],
     );
   }
 }
@@ -237,6 +273,160 @@ class _ScheduleGridPane extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.md),
       child: grid,
+    );
+  }
+}
+
+class _NarrowSchedule extends StatefulWidget {
+  const _NarrowSchedule({required this.week, required this.adoptedBlocks});
+
+  final TeachingWeek week;
+  final List<AdoptedStudyBlock> adoptedBlocks;
+
+  @override
+  State<_NarrowSchedule> createState() => _NarrowScheduleState();
+}
+
+class _NarrowScheduleState extends State<_NarrowSchedule> {
+  bool _weekView = false;
+  late int _day = _initialDay;
+
+  int get _initialDay {
+    final week = widget.week;
+    final today = DateTime.utc(week.now.year, week.now.month, week.now.day);
+    return !today.isBefore(week.startDate) && !today.isAfter(week.endDate)
+        ? today.weekday
+        : 1;
+  }
+
+  @override
+  void didUpdateWidget(covariant _NarrowSchedule oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.week.id != widget.week.id) _day = _initialDay;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final week = widget.week;
+    final day = week.startDate.add(Duration(days: _day - 1));
+    final items = <({
+      String title,
+      String location,
+      int start,
+      int end,
+      FixedCourse? course
+    })>[
+      for (final course
+          in week.fixedCourses.where((course) => course.weekday == _day))
+        (
+          title: course.title,
+          location: course.room,
+          start: course.startMinute,
+          end: course.endMinute,
+          course: course
+        ),
+      for (final slot
+          in week.avoidanceBlocks.where((slot) => slot.weekday == _day))
+        (
+          title: slot.title ?? '社团例会（记忆规避）',
+          location: slot.location,
+          start: slot.startMinute,
+          end: slot.endMinute,
+          course: null
+        ),
+      for (final block in widget.adoptedBlocks.where(
+          (block) => block.weekId == week.id && block.slot.weekday == _day))
+        (
+          title: block.taskTitle,
+          location: block.slot.location,
+          start: block.slot.startMinute,
+          end: block.slot.endMinute,
+          course: null
+        ),
+    ]..sort((first, second) => first.start.compareTo(second.start));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('按天')),
+                ButtonSegment(value: true, label: Text('周视图')),
+              ],
+              selected: {_weekView},
+              onSelectionChanged: (choice) =>
+                  setState(() => _weekView = choice.single),
+            ),
+          ),
+        ),
+        if (_weekView) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text('左右滑动查看全周，点击课格查看详情。', style: AppTextStyles.caption),
+          ),
+          Expanded(
+              child: _ScheduleGridPane(
+                  week: week, adoptedBlocks: widget.adoptedBlocks)),
+        ] else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Row(
+              children: [
+                for (var index = 1; index <= 7; index += 1)
+                  Expanded(
+                    child: Semantics(
+                      selected: index == _day,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(0, 48),
+                          backgroundColor:
+                              index == _day ? AppColors.brandSubtle : null,
+                          foregroundColor: index == _day
+                              ? AppColors.brand
+                              : AppColors.textSecondary,
+                        ),
+                        onPressed: () => setState(() => _day = index),
+                        child: Text('周${'一二三四五六日'[index - 1]}'),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              key: const Key('schedule-day-list'),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              children: [
+                Text('${day.month} 月 ${day.day} 日', style: AppTextStyles.label),
+                if (items.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Text('当天暂无课程或学习安排。', style: AppTextStyles.body),
+                  ),
+                for (final item in items) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(item.title),
+                    subtitle: Text(
+                        '${formatClockMinute(item.start)}–${formatClockMinute(item.end)}'
+                        '${item.location.isEmpty ? '' : '\n${item.location}'}'),
+                    onTap: item.course == null
+                        ? null
+                        : () => showCourseDetails(context, item.course!),
+                  ),
+                  const Divider(height: 1),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -446,11 +636,10 @@ class _TodoPane extends ConsumerWidget {
                       key: ValueKey('todo-${todo.id}'),
                       todo: todo,
                       week: week,
-                      scheduled: adoptedBlocks.any(
-                        (block) =>
-                            block.taskId == todo.id &&
-                            block.weekId == todo.weekId,
-                      ),
+                      scheduled: todo.scheduled ||
+                          adoptedBlocks.any(
+                            (block) => block.taskId == todo.id,
+                          ),
                       adoptedBlocks: adoptedBlocks,
                       onToggle: () => onToggle(todo.id),
                       onFindSlots: () => onFindSlots(todo),
@@ -530,12 +719,12 @@ class _TodoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final urgent = todo.isUrgent(week.demoNow) && !todo.completed;
-    final remaining = todo.remainingMinutes(week.demoNow);
+    final urgent = todo.isUrgent(week.now) && !todo.completed;
+    final remaining = todo.remainingMinutes(week.now);
     final dueLabel =
         urgent ? _remainingLabel(remaining) : formatDeadline(todo.due);
     final accepted = adoptedBlocks.where(
-      (block) => block.taskId == todo.id && block.weekId == todo.weekId,
+      (block) => block.taskId == todo.id,
     );
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -622,6 +811,7 @@ class _TodoCard extends StatelessWidget {
             const SizedBox(height: AppSpacing.xs),
             for (final block in accepted)
               Text(
+                '${block.slot.date == null ? '' : '${formatMonthDay(block.slot.date!)} '}'
                 '${block.slot.dayLabel} ${block.slot.timeLabel} · '
                 '${block.slot.location}',
                 style: AppTextStyles.caption,
@@ -710,13 +900,13 @@ class _FreeSlotsDialog extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '${todo.title}\n本地检索实际空闲时段，未调用在线模型。',
+                '${todo.title}\n截止 ${formatDeadline(todo.due)}',
                 style: AppTextStyles.body,
               ),
               const SizedBox(height: AppSpacing.md),
               if (slots.isEmpty)
                 const Text(
-                  '当前周没有可用的 120 分钟空闲课时。',
+                  '截止前没有可用的 120 分钟空闲课时。',
                   style: AppTextStyles.body,
                 )
               else
@@ -730,7 +920,7 @@ class _FreeSlotsDialog extends ConsumerWidget {
                               taskId: todo.id,
                               taskTitle: todo.title,
                               slots: [slot],
-                              weekId: todo.weekId,
+                              weekId: slot.weekId ?? todo.weekId,
                             );
                         Navigator.of(context).pop();
                       },
@@ -740,6 +930,7 @@ class _FreeSlotsDialog extends ConsumerWidget {
                         side: const BorderSide(color: AppColors.brandBorder),
                       ),
                       child: Text(
+                        '${slot.date == null ? '' : '${formatMonthDay(slot.date!)} '}'
                         '${slot.dayLabel} ${slot.timeLabel} · ${slot.location}',
                         textAlign: TextAlign.center,
                       ),
@@ -760,9 +951,7 @@ class _FreeSlotsDialog extends ConsumerWidget {
 }
 
 class _AddTodoDialog extends ConsumerStatefulWidget {
-  const _AddTodoDialog({required this.initialWeekId});
-
-  final String initialWeekId;
+  const _AddTodoDialog();
 
   @override
   ConsumerState<_AddTodoDialog> createState() => _AddTodoDialogState();
@@ -772,16 +961,23 @@ class _AddTodoDialogState extends ConsumerState<_AddTodoDialog> {
   late final TextEditingController _titleController;
   late final TextEditingController _courseController;
   late final TextEditingController _dueController;
-  late String _weekId;
   String? _error;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _weekId = widget.initialWeekId;
     _titleController = TextEditingController();
     _courseController = TextEditingController();
-    _dueController = TextEditingController(text: '2025-12-10 18:00');
+    final week = ref.read(scheduleBoardProvider).selectedWeek;
+    final tomorrow = week.now.add(const Duration(days: 1));
+    final firstDate =
+        tomorrow.isAfter(week.startDate) ? tomorrow : week.startDate;
+    final due = campusTimestamp(
+        DateTime.utc(firstDate.year, firstDate.month, firstDate.day, 18));
+    _dueController = TextEditingController(
+      text: due.replaceFirst('T', ' ').substring(0, 16),
+    );
   }
 
   @override
@@ -818,28 +1014,36 @@ class _AddTodoDialogState extends ConsumerState<_AddTodoDialog> {
     return date;
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final due = _parseDue(_dueController.text);
     if (_titleController.text.trim().isEmpty) {
       setState(() => _error = '请输入待办标题');
       return;
     }
     if (due == null) {
-      setState(() => _error = '请输入有效截止时间，如 2025-12-10 18:00');
+      setState(() => _error = '请按 YYYY-MM-DD HH:MM 填写截止时间。');
       return;
     }
-    ref.read(scheduleBoardProvider.notifier).addTodo(
-          title: _titleController.text,
-          courseLabel: _courseController.text,
-          weekId: _weekId,
-          due: due,
-        );
-    Navigator.of(context).pop();
+    setState(() => _saving = true);
+    try {
+      await ref.read(scheduleBoardProvider.notifier).addTodo(
+            title: _titleController.text,
+            courseLabel: _courseController.text,
+            due: due,
+          );
+      if (mounted) Navigator.of(context).pop();
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = apiErrorMessage(error);
+          _saving = false;
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final weeks = ref.watch(scheduleBoardProvider).weeks;
     return AlertDialog(
       key: const Key('add-todo-dialog'),
       backgroundColor: AppColors.canvas,
@@ -868,28 +1072,12 @@ class _AddTodoDialogState extends ConsumerState<_AddTodoDialog> {
                 decoration: const InputDecoration(labelText: '课程标签（可选）'),
               ),
               const SizedBox(height: AppSpacing.sm),
-              DropdownButtonFormField<String>(
-                key: const Key('todo-week-field'),
-                isExpanded: true,
-                value: _weekId,
-                decoration: const InputDecoration(labelText: '目标教学周'),
-                items: [
-                  for (final week in weeks)
-                    DropdownMenuItem(value: week.id, child: Text(week.label)),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() => _weekId = value);
-                  }
-                },
-              ),
-              const SizedBox(height: AppSpacing.sm),
               TextField(
                 key: const Key('todo-due-field'),
                 controller: _dueController,
                 decoration: const InputDecoration(
                   labelText: '截止时间（东八区）',
-                  hintText: '2025-12-10 18:00',
+                  hintText: 'YYYY-MM-DD HH:MM',
                 ),
               ),
               if (_error != null)
@@ -913,7 +1101,7 @@ class _AddTodoDialogState extends ConsumerState<_AddTodoDialog> {
         ),
         FilledButton(
           key: const Key('save-todo-button'),
-          onPressed: _submit,
+          onPressed: _saving ? null : _submit,
           child: const Text('保存待办'),
         ),
       ],
@@ -1223,6 +1411,140 @@ class _SyncTab extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _OnlineTodoPlan extends StatefulWidget {
+  const _OnlineTodoPlan({required this.api, required this.todo});
+
+  final ApiClient api;
+  final DdlItem todo;
+
+  @override
+  State<_OnlineTodoPlan> createState() => _OnlineTodoPlanState();
+}
+
+class _OnlineTodoPlanState extends State<_OnlineTodoPlan> {
+  late final _preview =
+      widget.api.post('/api/schedule/plan/preview', widget.todo.taskData);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('学习排程'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: FutureBuilder<Json>(
+            future: _preview,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Text(apiErrorMessage(snapshot.error!));
+              }
+              if (!snapshot.hasData) return const LinearProgressIndicator();
+              return OnlinePlanCard(plan: snapshot.data!, task: widget.todo);
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭')),
+      ],
+    );
+  }
+}
+
+class _OnlineSyncDialog extends ConsumerStatefulWidget {
+  const _OnlineSyncDialog();
+
+  @override
+  ConsumerState<_OnlineSyncDialog> createState() => _OnlineSyncDialogState();
+}
+
+class _OnlineSyncDialogState extends ConsumerState<_OnlineSyncDialog> {
+  bool _busy = false;
+  bool _failed = false;
+  String? _notice;
+
+  Future<void> _sync({bool importFile = false}) async {
+    setState(() {
+      _busy = true;
+      _failed = false;
+      _notice = null;
+    });
+    try {
+      http.MultipartFile? upload;
+      if (importFile) {
+        final file = await openFile(acceptedTypeGroups: const [
+          XTypeGroup(
+            label: '日历课表',
+            extensions: ['ics'],
+            mimeTypes: ['text/calendar'],
+            uniformTypeIdentifiers: ['com.apple.ical.ics'],
+          ),
+        ]);
+        if (!mounted || file == null) return;
+        if (!file.name.toLowerCase().endsWith('.ics')) {
+          throw const ApiException('请选择 .ics 日历文件。');
+        }
+        upload = http.MultipartFile.fromBytes('file', await file.readAsBytes(),
+            filename: file.name);
+      }
+      if (!mounted) return;
+      final count =
+          await ref.read(scheduleBoardProvider.notifier).sync(file: upload);
+      if (mounted) {
+        _notice = importFile ? '已导入 $count 门课程。' : '教务同步完成，共 $count 门课程。';
+      }
+    } catch (error) {
+      if (mounted) {
+        _failed = true;
+        _notice = apiErrorMessage(error);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('同步课表'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('使用当前校园会话同步本学期课表，也可导入 .ics 日历文件。'),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: LinearProgressIndicator(),
+              ),
+            if (_notice != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(_notice!,
+                    style: TextStyle(
+                        color: _failed ? AppColors.alert : AppColors.brand)),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            child: const Text('关闭')),
+        OutlinedButton(
+            onPressed: _busy ? null : () => _sync(importFile: true),
+            child: const Text('导入 .ics')),
+        FilledButton(
+            onPressed: _busy ? null : _sync, child: const Text('同步教务课表')),
+      ],
     );
   }
 }

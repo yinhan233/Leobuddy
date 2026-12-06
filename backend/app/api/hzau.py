@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.auth import _build_profile
 from app.core.config import settings
-from app.core.security import create_access_token, get_current_user, hash_password
+from app.core.security import create_access_token, get_current_user, get_optional_user
 from app.db.database import get_db
 from app.db.models import CampusSubscription, Course, User
 from app.mcp_client.bridge import mcp_bridge
@@ -19,24 +22,36 @@ from app.schemas.dto import (
     HzauLoginSyncRequest,
 )
 from app.services.hzau.campus_run import campus_run_provider
-from app.services.hzau.extensions import (
-    DormPowerResponse,
-    LibrarySearchResponse,
-    query_dorm_power,
-    search_library,
-)
+from app.services.hzau.extensions import query_dorm_power, search_library
 from app.services.hzau.normalizer import normalize_health_payload, normalize_network_payload
 from app.services.hzau.client import (
+    PortalLoginRejected,
+    PortalSessionExpired,
+    bind_portal_session,
     init_portal_login,
     login_portal_and_sync,
     parse_ics_to_courses,
+    portal_session_id,
     query_empty_rooms,
     query_exams,
     query_grades,
     refresh_portal_captcha,
 )
+from app.services.hzau.schedule_sync import write_synced_courses
+from app.services.hzau.private_services import (
+    CampusAppNotConnected, campus_app_sms, connect_campus_app, query_bound_dorm_power,
+    query_portal_service, query_southlake,
+)
 
 router = APIRouter(prefix="/api/hzau", tags=["HZAU Campus Services"])
+
+
+class CampusAppLoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class CampusAppCodeRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=12)
 
 
 @router.get("/login-init", response_model=HzauLoginInitResponse)
@@ -65,112 +80,94 @@ async def hzau_login_sync(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if user.is_demo or user.student_no != req.username.strip():
+        raise HTTPException(status_code=403, detail="请使用与当前账号一致的校园学号登录。")
+    res = await _authenticate_portal(req)
+    return _open_portal_workspace(db, req.username.strip(), res, replace=req.replace_existing)
+
+
+async def _authenticate_portal(req: HzauLoginSyncRequest) -> dict[str, Any]:
     try:
-        res = await login_portal_and_sync(
-            username=req.username,
+        return await login_portal_and_sync(
+            username=req.username.strip(),
             password=req.password,
             session_id=req.session_id,
             captcha=req.captcha,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except PortalLoginRejected as exc:
+        raise HTTPException(status_code=401, detail={"message": str(exc), "captcha_required": exc.captcha_required}) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"华农门户同步异常: {exc}") from exc
+        raise HTTPException(status_code=502, detail="暂时无法连接华农统一身份认证，请检查校园网络后重试。") from exc
 
-    if req.replace_existing and res["courses"]:
-        db.query(Course).filter(Course.user_id == user.user_id).delete()
-    for c in res["courses"]:
-        db.add(
-            Course(
-                user_id=user.user_id,
-                course_name=c.name,
-                teacher=c.instructor,
-                location=c.location,
-                day_of_week=c.day_of_week,
-                section_start=c.section_start,
-                section_end=c.section_end,
-            )
-        )
+
+def _open_portal_workspace(
+    db: Session, student_no: str, result: dict[str, Any], *, replace: bool = True,
+) -> dict[str, Any]:
+    user = db.query(User).filter(User.student_no == student_no).first()
+    if user and user.is_demo:
+        user.student_no = f"demo:{student_no}"
+        db.flush()
+        user = None
+    if user is None:
+        user = User(student_no=student_no, username=student_no, password_hash="", is_demo=False)
+        db.add(user)
+    user.password_hash = ""
+    user.username = (result.get("user_name") or user.username)[:50]
+    user.college = (result.get("college") or user.college or "华中农业大学")[:64]
+    major = result.get("major") or user.major_grade
+    user.major_grade = major[:64] if major else None
+    db.flush()
+    write_synced_courses(db, user.user_id, result, replace=replace)
     db.commit()
-
+    session_id = result["session_id"]
+    bind_portal_session(user.user_id, session_id)
     return {
-        "session_id": res["session_id"],
-        "hzau_session_id": res["session_id"],
-        "user_name": res["user_name"],
-        "org_name": res["org_name"],
-        "week_range": res["week_range"],
-        "raw_event_count": res["raw_event_count"],
-        "synced_courses": len(res["courses"]),
-        "source": res["source"],
-        "courses": [c.model_dump() for c in res["courses"]],
+        "access_token": create_access_token(user.user_id, user.student_no, session_id),
+        "user": _build_profile(user, db),
+        "session_id": session_id,
+        "hzau_session_id": session_id,
+        "user_name": user.username,
+        "org_name": result.get("org_name"),
+        "week_range": result.get("week_range"),
+        "raw_event_count": result.get("raw_event_count", 0),
+        "synced_courses": len(result["courses"]),
+        "source": result["source"],
+        "sync_error": result.get("sync_error"),
+        "courses": [c.model_dump() for c in result["courses"]],
     }
+
+
+@router.post("/portal-login")
+async def hzau_portal_login(req: HzauLoginSyncRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    student_no = req.username.strip()
+    if not student_no or len(student_no) > 20 or student_no.startswith("demo:"):
+        raise HTTPException(status_code=400, detail="请输入有效的校园学号。")
+    if not req.session_id:
+        raise HTTPException(status_code=400, detail="请先初始化统一身份认证。")
+    result = await _authenticate_portal(req)
+    return _open_portal_workspace(db, student_no, result)
 
 
 @router.post("/env-login-sync")
 async def hzau_env_login_sync(db: Session = Depends(get_db)) -> dict[str, Any]:
     """使用本地 .env 中配置的真实华农门户账号登录 CAS、签发真实用户 JWT 并同步真实课表。"""
+    if not settings.hzau_enable_env_login:
+        raise HTTPException(status_code=403, detail="请使用校园账号登录入口。")
     if not settings.hzau_username or not settings.hzau_password:
         raise HTTPException(status_code=400, detail="本地 .env 尚未配置 HZAU_USERNAME / HZAU_PASSWORD")
-    try:
-        res = await login_portal_and_sync(
-            username=settings.hzau_username,
-            password=settings.hzau_password,
-        )
-    except RuntimeError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"华农统一认证连接异常: {exc}") from exc
+    req = HzauLoginSyncRequest(username=settings.hzau_username, password=settings.hzau_password)
+    result = await _authenticate_portal(req)
+    return _open_portal_workspace(db, req.username.strip(), result)
 
-    user = db.query(User).filter(User.student_no == settings.hzau_username).first()
-    if not user:
-        user = User(
-            student_no=settings.hzau_username,
-            username=res["user_name"] or settings.hzau_username,
-            password_hash=hash_password(settings.hzau_password),
-            college="华中农业大学",
-            major_grade=res["org_name"],
-            is_demo=False,
-        )
-        db.add(user)
-        db.flush()
-    else:
-        user.username = res["user_name"] or user.username
-        user.major_grade = res["org_name"] or user.major_grade
 
-    if res["courses"]:
-        db.query(Course).filter(Course.user_id == user.user_id).delete()
-        for c in res["courses"]:
-            db.add(
-                Course(
-                    user_id=user.user_id,
-                    course_name=c.name,
-                    teacher=c.instructor,
-                    location=c.location,
-                    day_of_week=c.day_of_week,
-                    section_start=c.section_start,
-                    section_end=c.section_end,
-                )
-            )
-    db.commit()
-    db.refresh(user)
-
-    token = create_access_token(user.user_id, user.student_no)
-    return {
-        "access_token": token,
-        "hzau_session_id": res["session_id"],
-        "user": {
-            "user_id": user.user_id,
-            "student_no": user.student_no,
-            "username": user.username,
-            "college": user.college,
-            "major_grade": user.major_grade,
-            "is_demo": False,
-        },
-        "synced_courses": len(res["courses"]),
-        "source": res["source"],
-    }
+def _academic_query_session(user: User | None, session_id: str, allow_mock: bool) -> tuple[str, bool]:
+    if user and not user.is_demo:
+        return portal_session_id(user.user_id, session_id), False
+    if session_id:
+        raise PortalSessionExpired("请先登录校园账号。")
+    return "", allow_mock
 
 
 @router.get("/grades", response_model=HzauGradesResponse)
@@ -179,10 +176,12 @@ async def hzau_grades(
     xnm: str = Query(default=""),
     xqm: str = Query(default=""),
     allow_mock: bool = Query(default=settings.hzau_enable_mock_fallback),
+    user: User | None = Depends(get_optional_user),
 ) -> HzauGradesResponse:
     try:
+        session_id, allow_mock = _academic_query_session(user, session_id, allow_mock)
         return await query_grades(session_id=session_id, xnm=xnm, xqm=xqm, allow_mock=allow_mock)
-    except RuntimeError as exc:
+    except PortalSessionExpired as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"查询成绩失败: {exc}") from exc
@@ -194,10 +193,12 @@ async def hzau_exams(
     xnm: str = Query(default=""),
     xqm: str = Query(default=""),
     allow_mock: bool = Query(default=settings.hzau_enable_mock_fallback),
+    user: User | None = Depends(get_optional_user),
 ) -> HzauExamsResponse:
     try:
+        session_id, allow_mock = _academic_query_session(user, session_id, allow_mock)
         return await query_exams(session_id=session_id, xnm=xnm, xqm=xqm, allow_mock=allow_mock)
-    except RuntimeError as exc:
+    except PortalSessionExpired as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"查询考试安排失败: {exc}") from exc
@@ -205,9 +206,17 @@ async def hzau_exams(
 
 async def _call_stdio_real(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
     """直调同学封装的真实 MCP stdio 工具（仅用于实时校内接口）。"""
-    import asyncio
-
     return await asyncio.to_thread(mcp_bridge._stdio_client.call_tool_sync, tool_name, arguments or {})
+
+
+def _personal_query_error(exc: Exception, message: str) -> HTTPException:
+    if isinstance(exc, PortalSessionExpired):
+        return HTTPException(status_code=401, detail=str(exc))
+    if isinstance(exc, CampusAppNotConnected):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=502, detail=message)
 
 
 @router.get("/empty-rooms")
@@ -219,6 +228,7 @@ async def hzau_empty_rooms(
     site_name: str = Query(default=""),
     date_str: str = Query(default=""),
     allow_mock: bool = Query(default=settings.hzau_enable_mock_fallback),
+    user: User | None = Depends(get_optional_user),
 ) -> Any:
     # 优先调用同学免登录实时空教室矩阵接口（如 site_name="三教A2"）
     if site_name or not session_id:
@@ -229,9 +239,12 @@ async def hzau_empty_rooms(
                 args["date_str"] = date_str
             real_res = await _call_stdio_real("campus_free_rooms", args)
             return {"source": "HZAU_REAL_FREE_ROOMS", **real_res}
-        except Exception:
-            pass
+        except Exception as exc:
+            if not session_id and not allow_mock:
+                raise HTTPException(status_code=502, detail="暂时无法连接校园空教室服务，请检查校园网络后重试。") from exc
     try:
+        if session_id:
+            session_id, allow_mock = _academic_query_session(user, session_id, allow_mock)
         return await query_empty_rooms(
             session_id=session_id,
             day_of_week=day_of_week,
@@ -251,10 +264,36 @@ async def hzau_southlake_run(
 ) -> dict[str, Any]:
     """独立通道一：南湖跑（狮山有你应用后端真实接口，与健康云严格分开）。"""
     try:
-        data = await _call_stdio_real("campus_southlake_run", {})
+        data = await query_southlake(user)
         return {"source": "HZAU_SOUTHLAKE_APP", "channel": "southlake_run", "data": data}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"南湖跑接口查询失败（需校园网及狮山有你登录态）: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询南湖跑，请检查校园网络或重新连接狮山有你。") from exc
+
+
+@router.post("/southlake-run/connect")
+async def hzau_connect_campus_app(req: CampusAppLoginRequest, user: User = Depends(get_current_user)) -> dict[str, Any]:
+    try:
+        return await connect_campus_app(user, req.password)
+    except Exception as exc:
+        raise _personal_query_error(exc, "狮山有你登录失败，请核对密码或检查校园网络。") from exc
+
+
+@router.post("/southlake-run/send-code")
+async def hzau_send_campus_app_code(user: User = Depends(get_current_user)) -> dict[str, Any]:
+    try:
+        return await campus_app_sms(user)
+    except Exception as exc:
+        raise _personal_query_error(exc, "短信发送失败，请稍后重试。") from exc
+
+
+@router.post("/southlake-run/verify-code")
+async def hzau_verify_campus_app_code(req: CampusAppCodeRequest, user: User = Depends(get_current_user)) -> dict[str, Any]:
+    if not req.code.strip():
+        raise HTTPException(status_code=400, detail="请输入短信验证码。")
+    try:
+        return await campus_app_sms(user, req.code.strip())
+    except Exception as exc:
+        raise _personal_query_error(exc, "验证失败，请核对短信验证码。") from exc
 
 
 @router.get("/health/{metric}")
@@ -278,7 +317,7 @@ async def hzau_health_cloud(
         raise HTTPException(status_code=400, detail=f"不支持的健康云指标: {metric}，可选: {', '.join(tool_map.keys())}")
     args = {"year": year} if (metric == "test-scores" and year) else {}
     try:
-        data = await _call_stdio_real(tool_name, args)
+        data = await query_portal_service(tool_name, user, **args)
         return {
             "source": "HZAU_HEALTH_CLOUD",
             "channel": "health_cloud",
@@ -287,7 +326,7 @@ async def hzau_health_cloud(
             "data": data,
         }
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"健康云({metric})查询失败: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询健康云，请稍后重试。") from exc
 
 
 @router.get("/campus-run", response_model=CampusRunSummaryResponse)
@@ -359,7 +398,7 @@ async def hzau_dorm_power(
         args["room_name"] = room
 
     try:
-        real_data = await _call_stdio_real("campus_dorm_power_value", args)
+        real_data = await query_bound_dorm_power(user, args)
         return {
             "source": "HZAU_REAL_DORM_POWER",
             "building": building,
@@ -369,9 +408,9 @@ async def hzau_dorm_power(
             "data": real_data,
         }
     except Exception as exc:
-        if allow_mock:
+        if user.is_demo and allow_mock:
             return await query_dorm_power(building=building, floor=floor or "1楼", room=room, allow_mock=True)
-        raise HTTPException(status_code=502, detail=f"查询真实寝室电量失败: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询寝室电量，请检查校园网络。") from exc
 
 
 @router.get("/library/search")
@@ -424,22 +463,22 @@ async def hzau_chargers(group_keyword: str = Query(default="")) -> dict[str, Any
 @router.get("/network")
 async def hzau_network(user: User = Depends(get_current_user)) -> dict[str, Any]:
     try:
-        raw = await _call_stdio_real("campus_network_overview", {})
+        raw = await query_portal_service("campus_network_overview", user)
         return {
             "source": "HZAU_REAL_NETWORK",
             "summary": normalize_network_payload(raw),
             "data": raw,
         }
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"查询校园网费概览失败: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询校园网账户，请稍后重试。") from exc
 
 
 @router.get("/finance")
 async def hzau_finance(user: User = Depends(get_current_user)) -> dict[str, Any]:
     try:
-        return {"source": "HZAU_REAL_FINANCE", "data": await _call_stdio_real("campus_finance_overview", {})}
+        return {"source": "HZAU_REAL_FINANCE", "data": await query_portal_service("campus_finance_overview", user)}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"查询财务概览失败: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询财务概览，请稍后重试。") from exc
 
 
 @router.get("/payments")
@@ -453,17 +492,19 @@ async def hzau_payments() -> dict[str, Any]:
 @router.get("/leave/services")
 async def hzau_leave_services(keyword: str = Query(default="请假"), user: User = Depends(get_current_user)) -> dict[str, Any]:
     try:
-        return {"source": "HZAU_REAL_LEAVE", **(await _call_stdio_real("campus_leave_services", {"keyword": keyword}))}
+        data = await query_portal_service("campus_leave_services", user, keyword=keyword)
+        return {"source": "HZAU_REAL_LEAVE", "services": data}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"查询学工服务目录失败: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询学工服务目录，请稍后重试。") from exc
 
 
 @router.get("/leave/applications")
 async def hzau_leave_applications(user: User = Depends(get_current_user)) -> dict[str, Any]:
     try:
-        return {"source": "HZAU_REAL_LEAVE", "data": await _call_stdio_real("campus_leave_applications", {})}
+        data = await query_portal_service("campus_leave_applications", user)
+        return {"source": "HZAU_REAL_LEAVE", "data": data}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"查询请假审批记录失败: {exc}") from exc
+        raise _personal_query_error(exc, "暂时无法查询请假记录，请稍后重试。") from exc
 
 
 @router.get("/subscriptions")

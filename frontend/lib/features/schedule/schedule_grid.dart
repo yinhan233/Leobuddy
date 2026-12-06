@@ -8,6 +8,24 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import 'schedule_board_state.dart';
 
+Future<void> showCourseDetails(BuildContext context, FixedCourse course) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(course.title),
+      content: Text(
+          '周${'一二三四五六日'[course.weekday - 1]} 第 ${course.startSection}–${course.endSection} 节\n'
+          '${formatClockMinute(course.startMinute)}–${formatClockMinute(course.endMinute)}\n'
+          '${course.room.isEmpty ? '地点待公布' : course.room}'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'))
+      ],
+    ),
+  );
+}
+
 class ScheduleGrid extends StatelessWidget {
   const ScheduleGrid({
     required this.week,
@@ -54,7 +72,7 @@ class ScheduleGrid extends StatelessWidget {
 
   int _sectionForMinute(int minute) {
     for (var index = 0; index < _sectionEnds.length; index++) {
-      if (minute < _sectionEnds[index]) {
+      if (minute < (week.sectionTimes[index + 1]?.$2 ?? _sectionEnds[index])) {
         return index + 1;
       }
     }
@@ -130,7 +148,11 @@ class ScheduleGrid extends StatelessWidget {
               height: rowHeight,
               child: _TimeAxisLabel(
                 section: section,
-                time: _timeLabels[section],
+                time: !_timeLabels.containsKey(section)
+                    ? null
+                    : week.sectionTimes[section] == null
+                        ? _timeLabels[section]
+                        : formatClockMinute(week.sectionTimes[section]!.$1),
               ),
             ),
           for (final course in week.fixedCourses)
@@ -148,6 +170,7 @@ class ScheduleGrid extends StatelessWidget {
                     '${formatClockMinute(course.startMinute)}-'
                     '${formatClockMinute(course.endMinute)}',
                 kind: _BlockKind.fixed,
+                onTap: () => showCourseDetails(context, course),
               ),
             ),
           for (final block in week.avoidanceBlocks)
@@ -161,9 +184,9 @@ class ScheduleGrid extends StatelessWidget {
                     1,
               ),
               child: _ScheduleBlock(
-                title: '社团例会（记忆规避）',
+                title: block.title ?? '社团例会（记忆规避）',
                 subtitle: block.timeLabel,
-                tooltip: '社团例会（记忆规避）\n${block.timeLabel}',
+                tooltip: '${block.title ?? '社团例会（记忆规避）'}\n${block.timeLabel}',
                 kind: _BlockKind.avoidance,
               ),
             ),
@@ -245,16 +268,16 @@ class _TimeAxisLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text('$section 节', style: AppTextStyles.caption),
-        if (time != null)
-          Text(
-            time!,
-            style: AppTextStyles.caption.copyWith(fontSize: 11),
-          ),
-      ],
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$section 节', style: AppTextStyles.caption),
+          if (time != null)
+            Text(time!, style: AppTextStyles.caption.copyWith(fontSize: 11)),
+        ],
+      ),
     );
   }
 }
@@ -267,12 +290,14 @@ class _ScheduleBlock extends StatelessWidget {
     required this.subtitle,
     required this.tooltip,
     required this.kind,
+    this.onTap,
   });
 
   final String title;
   final String subtitle;
   final String tooltip;
   final _BlockKind kind;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -354,12 +379,17 @@ class _ScheduleBlock extends StatelessWidget {
       message: tooltip,
       child: Semantics(
         label: tooltip,
+        button: onTap == null ? null : true,
         child: isAvoidance
             ? CustomPaint(
                 foregroundPainter: _DashedBorderPainter(),
                 child: content,
               )
-            : content,
+            : onTap == null
+                ? content
+                : Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(onTap: onTap, child: content)),
       ),
     );
   }

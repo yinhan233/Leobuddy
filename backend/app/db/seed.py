@@ -66,13 +66,19 @@ def _ensure_demo_kb_doc(db: Session, user: User) -> None:
 
 def ensure_demo_user(db: Session, preset_role: str = "cs_junior_2024") -> User:
     student_no = "2024317220001" if preset_role == "cs_junior_2024" else "2024317220002"
-    user = db.query(User).filter(User.student_no == student_no).first()
+    demo_student_no = f"demo:{student_no}"
+    user = db.query(User).filter(User.student_no == demo_student_no).first()
+    if user is None:
+        user = db.query(User).filter(User.student_no == student_no, User.is_demo.is_(True)).first()
+        if user:
+            user.student_no = demo_student_no
+            db.commit()
     if user:
         _ensure_demo_kb_doc(db, user)
         return user
 
     user = User(
-        student_no=student_no,
+        student_no=demo_student_no,
         username="狮山探索者(Demo)",
         password_hash=hash_password("demo123456"),
         college="信息学院",

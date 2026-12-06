@@ -1,6 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+import '../../core/api_client.dart';
+import '../../core/auth_state.dart';
+import '../../core/memory_state.dart';
 
 enum ChatMessageKind { user, assistantText, policyDemo }
 
@@ -26,12 +31,24 @@ class ChatMessage {
     required this.kind,
     required this.text,
     this.attachments = const [],
+    this.citations = const [],
+    this.tools = const {},
+    this.plan,
+    this.memoryCount = 0,
+    this.forgottenMemoryCount = 0,
+    this.error,
   });
 
   final String id;
   final ChatMessageKind kind;
   final String text;
   final List<ChatAttachment> attachments;
+  final List<Json> citations;
+  final Map<String, String> tools;
+  final Json? plan;
+  final int memoryCount;
+  final int forgottenMemoryCount;
+  final String? error;
 }
 
 class ChatConversation {
@@ -42,6 +59,8 @@ class ChatConversation {
     this.draft = '',
     this.pendingAttachments = const [],
     this.scrollOffset = 0,
+    this.serverId,
+    this.loaded = true,
   });
 
   final String id;
@@ -50,6 +69,8 @@ class ChatConversation {
   final String draft;
   final List<ChatAttachment> pendingAttachments;
   final double scrollOffset;
+  final String? serverId;
+  final bool loaded;
 
   ChatConversation copyWith({
     String? title,
@@ -57,6 +78,8 @@ class ChatConversation {
     String? draft,
     List<ChatAttachment>? pendingAttachments,
     double? scrollOffset,
+    String? serverId,
+    bool? loaded,
   }) {
     return ChatConversation(
       id: id,
@@ -65,6 +88,8 @@ class ChatConversation {
       draft: draft ?? this.draft,
       pendingAttachments: pendingAttachments ?? this.pendingAttachments,
       scrollOffset: scrollOffset ?? this.scrollOffset,
+      serverId: serverId ?? this.serverId,
+      loaded: loaded ?? this.loaded,
     );
   }
 }
@@ -91,12 +116,16 @@ class ChatWorkspaceState {
     required this.selectedConversationId,
     required this.documents,
     this.expandedToolMessageIds = const {},
+    this.sendingId,
+    this.error,
   });
 
   final List<ChatConversation> conversations;
   final String selectedConversationId;
   final List<KnowledgeDocument> documents;
   final Set<String> expandedToolMessageIds;
+  final String? sendingId;
+  final String? error;
 
   ChatConversation get selectedConversation => conversations.firstWhere(
         (conversation) => conversation.id == selectedConversationId,
@@ -107,6 +136,10 @@ class ChatWorkspaceState {
     String? selectedConversationId,
     List<KnowledgeDocument>? documents,
     Set<String>? expandedToolMessageIds,
+    String? sendingId,
+    bool finishSending = false,
+    String? error,
+    bool clearError = false,
   }) {
     return ChatWorkspaceState(
       conversations: conversations ?? this.conversations,
@@ -115,6 +148,8 @@ class ChatWorkspaceState {
       documents: documents ?? this.documents,
       expandedToolMessageIds:
           expandedToolMessageIds ?? this.expandedToolMessageIds,
+      sendingId: finishSending ? null : sendingId ?? this.sendingId,
+      error: clearError ? null : error ?? this.error,
     );
   }
 }
@@ -126,6 +161,19 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
 
   @override
   ChatWorkspaceState build() {
+    ref.watch(authSessionProvider);
+    final api = ref.watch(accountApiProvider);
+    if (api != null) {
+      Future.microtask(() => _loadSessions(api));
+      Future.microtask(() => _loadDocuments(api));
+      return const ChatWorkspaceState(
+        selectedConversationId: 'first-conversation',
+        conversations: [
+          ChatConversation(id: 'first-conversation', title: '新对话', messages: [])
+        ],
+        documents: [],
+      );
+    }
     return const ChatWorkspaceState(
       selectedConversationId: 'policy-schedule',
       conversations: [
@@ -191,9 +239,115 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
     );
   }
 
+  Future<void> _loadSessions(ApiClient api) async {
+    if (api.closed) return;
+    try {
+      final response = await api.get('/api/chat/sessions');
+      if (api.closed) return;
+      final known = state.conversations.map((item) => item.serverId).toSet();
+      state = state.copyWith(conversations: [
+        ...state.conversations,
+        for (final row in jsonRows(response['sessions']))
+          if (!known.contains(row['session_id']))
+            ChatConversation(
+              id: row['session_id'] as String,
+              serverId: row['session_id'] as String,
+              title: row['title'] as String,
+              messages: const [],
+              loaded: false,
+            ),
+      ]);
+    } catch (error) {
+      if (!api.closed) state = state.copyWith(error: apiErrorMessage(error));
+    }
+  }
+
+  Future<void> _loadDocuments(ApiClient api) async {
+    if (api.closed) return;
+    try {
+      final response = await api.get('/api/kb/documents');
+      if (api.closed) return;
+      state = state.copyWith(documents: [
+        for (final row in jsonRows(response['documents']))
+          KnowledgeDocument(
+            id: row['doc_id'] as String,
+            name: row['doc_name'] as String,
+            statusLabel: row['status'] == 'READY'
+                ? '已就绪 · ${row['chunk_count']} 切片'
+                : '解析受限',
+            isPreset: false,
+          ),
+      ]);
+    } catch (error) {
+      if (!api.closed) state = state.copyWith(error: apiErrorMessage(error));
+    }
+  }
+
+  Future<void> _loadMessages(ApiClient api, String id) async {
+    try {
+      final response = await api.get('/api/chat/sessions/$id/messages');
+      if (api.closed) return;
+      _changeConversation(
+          id,
+          (conversation) => conversation.copyWith(
+                loaded: true,
+                messages: [
+                  for (final row in jsonRows(response['messages']))
+                    ChatMessage(
+                      id: row['msg_id'].toString(),
+                      kind: row['role'] == 'user'
+                          ? ChatMessageKind.user
+                          : ChatMessageKind.assistantText,
+                      text: row['content']?.toString() ?? '',
+                      citations: jsonRows(row['citations'])
+                          .where((row) => row.containsKey('doc_title'))
+                          .toList(),
+                    ),
+                ],
+              ));
+    } catch (error) {
+      if (!api.closed) state = state.copyWith(error: apiErrorMessage(error));
+    }
+  }
+
+  Future<void> deleteConversation(String id) async {
+    final api = ref.read(accountApiProvider);
+    if (api == null || state.sendingId == id) return;
+    final conversation =
+        state.conversations.firstWhere((item) => item.id == id);
+    if (conversation.serverId != null) {
+      await api.request(
+          'DELETE', '/api/chat/sessions/${conversation.serverId}');
+    }
+    if (api.closed) return;
+    final remaining =
+        state.conversations.where((item) => item.id != id).toList();
+    if (remaining.isEmpty) {
+      remaining.add(ChatConversation(
+          id: _nextId('conversation'), title: '新对话', messages: const []));
+    }
+    final next = state.selectedConversationId == id
+        ? remaining.first.id
+        : state.selectedConversationId;
+    state =
+        state.copyWith(conversations: remaining, selectedConversationId: next);
+    if (!state.selectedConversation.loaded) await _loadMessages(api, next);
+  }
+
+  Future<void> deleteDocument(String id) async {
+    final api = ref.read(accountApiProvider);
+    if (api == null) return;
+    await api.request('DELETE', '/api/kb/documents/$id');
+    await _loadDocuments(api);
+  }
+
   void selectConversation(String id) {
     if (state.conversations.any((conversation) => conversation.id == id)) {
-      state = state.copyWith(selectedConversationId: id);
+      state = state.copyWith(selectedConversationId: id, clearError: true);
+      final api = ref.read(accountApiProvider);
+      if (api != null && !state.selectedConversation.loaded) {
+        _loadMessages(api, id);
+      }
     }
   }
 
@@ -246,10 +400,16 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
     );
   }
 
-  void addKnowledgeDocument({
+  Future<void> addKnowledgeDocument({
     required String name,
     required Uint8List bytes,
-  }) {
+  }) async {
+    final api = ref.read(accountApiProvider);
+    if (api != null) {
+      await api.upload('/api/kb/upload', _multipart('file', name, bytes));
+      await _loadDocuments(api);
+      return;
+    }
     state = state.copyWith(
       documents: [
         ...state.documents,
@@ -264,10 +424,16 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
     );
   }
 
-  void sendCurrent() {
+  Future<void> sendCurrent() async {
     final selected = state.selectedConversation;
     final text = selected.draft.trim();
     if (text.isEmpty && selected.pendingAttachments.isEmpty) {
+      return;
+    }
+    final api = ref.read(accountApiProvider);
+    if (api != null) {
+      if (state.sendingId != null || !selected.loaded) return;
+      await _sendRemote(api, selected, text);
       return;
     }
     final messages = [
@@ -291,6 +457,152 @@ class ChatWorkspaceNotifier extends Notifier<ChatWorkspaceState> {
         pendingAttachments: const [],
       ),
     );
+  }
+
+  http.MultipartFile _multipart(String field, String name, Uint8List bytes) =>
+      http.MultipartFile.fromBytes(field, bytes, filename: name);
+
+  Future<void> _sendRemote(
+      ApiClient api, ChatConversation conversation, String text) async {
+    final id = conversation.id;
+    state = state.copyWith(sendingId: id, clearError: true);
+    final attachments = conversation.pendingAttachments;
+    final image = attachments
+        .where((file) => file.kind == ChatAttachmentKind.image)
+        .firstOrNull;
+    final documents = attachments
+        .where((file) => file.kind == ChatAttachmentKind.document)
+        .toList();
+    final prompt = [
+      if (text.isNotEmpty) text else if (image != null) '请解读附件图片。',
+      if (documents.isNotEmpty)
+        '请检索私有知识库中的 ${documents.map((file) => file.name).join('、')}。',
+    ].join('\n');
+    final userMessage = ChatMessage(
+        id: _nextId('message'),
+        kind: ChatMessageKind.user,
+        text: text,
+        attachments: attachments);
+    final assistantId = _nextId('message');
+    final reply = StringBuffer();
+    final tools = <String, String>{};
+    var citations = <Json>[];
+    Json? plan;
+    var memoryCount = 0;
+    var forgottenMemoryCount = 0;
+    String? messageError;
+    var started = false;
+    var finished = false;
+
+    void updateReply() {
+      _changeConversation(
+          id,
+          (current) => current.copyWith(messages: [
+                ...current.messages
+                    .where((message) => message.id != assistantId),
+                ChatMessage(
+                  id: assistantId,
+                  kind: ChatMessageKind.assistantText,
+                  text: reply.toString(),
+                  tools: Map.of(tools),
+                  citations: citations,
+                  plan: plan,
+                  memoryCount: memoryCount,
+                  forgottenMemoryCount: forgottenMemoryCount,
+                  error: messageError,
+                ),
+              ]));
+    }
+
+    try {
+      String? imageId;
+      if (image != null) {
+        final uploaded = await api.upload('/api/chat/upload-image',
+            _multipart('image', image.name, image.bytes));
+        imageId = uploaded['image_id'] as String;
+      }
+      for (final document in documents) {
+        await api.upload('/api/kb/upload',
+            _multipart('file', document.name, document.bytes));
+      }
+      if (documents.isNotEmpty) await _loadDocuments(api);
+      if (api.closed) return;
+      await for (final event in api.chat({
+        'prompt': prompt,
+        if (conversation.serverId != null) 'session_id': conversation.serverId,
+        if (imageId != null) 'image_id': imageId,
+      })) {
+        if (api.closed) return;
+        switch (event.name) {
+          case 'session':
+            started = true;
+            _changeConversation(
+                id,
+                (current) => current.copyWith(
+                      serverId: event.data['id'] as String,
+                      title: current.serverId == null
+                          ? (text.isEmpty ? attachments.first.name : text)
+                          : current.title,
+                      draft: current.draft == conversation.draft
+                          ? ''
+                          : current.draft,
+                      pendingAttachments: current.pendingAttachments
+                          .where((file) => !attachments.contains(file))
+                          .toList(),
+                      messages: [...current.messages, userMessage],
+                    ));
+          case 'token':
+            reply.write(event.data['text'] ?? '');
+          case 'citations':
+            citations = jsonRows(event.data['citations']);
+          case 'tool_call':
+            tools[event.data['tool'].toString()] =
+                event.data['status'].toString();
+          case 'plan_preview':
+            plan = event.data;
+          case 'memory_updated':
+            final items = jsonRows(event.data['items']);
+            final deleted =
+                items.where((item) => item['action'] == 'DELETED').length;
+            forgottenMemoryCount += deleted;
+            memoryCount +=
+                (event.data['count'] as int? ?? items.length) - deleted;
+          case 'error':
+            messageError = event.data['message']?.toString() ?? '回答生成失败。';
+          case 'done':
+            finished = true;
+        }
+        if (started) updateReply();
+      }
+      if (!finished && !api.closed) {
+        throw const ApiException('对话连接中断，可从历史对话继续。');
+      }
+    } catch (error) {
+      if (api.closed) return;
+      if (started) {
+        messageError = apiErrorMessage(error);
+        updateReply();
+      } else {
+        state = state.copyWith(error: apiErrorMessage(error));
+      }
+    } finally {
+      if (!api.closed) {
+        state = state.copyWith(finishSending: true);
+        if (memoryCount + forgottenMemoryCount > 0) {
+          await ref
+              .read(memoryStoreProvider.notifier)
+              .refresh(background: true);
+        }
+      }
+    }
+  }
+
+  void _changeConversation(
+      String id, ChatConversation Function(ChatConversation) update) {
+    state = state.copyWith(conversations: [
+      for (final current in state.conversations)
+        if (current.id == id) update(current) else current,
+    ]);
   }
 
   void toggleTool(String messageId) {

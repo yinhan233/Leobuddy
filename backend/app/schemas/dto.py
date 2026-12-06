@@ -167,6 +167,7 @@ class StudyBlockInput(BaseModel):
 
 class PlanConfirmRequest(BaseModel):
     plan_id: str
+    task_id: int | None = None
     task_data: DDLTaskCreateRequest
     blocks: list[StudyBlockInput]
 
@@ -176,11 +177,13 @@ class PlanConfirmRequest(BaseModel):
 class MemoryCreateRequest(BaseModel):
     category: Literal["PROFILE", "HABIT", "GOAL"] = "HABIT"
     content: str = Field(..., min_length=1, max_length=200)
+    expires_at: datetime | None = None
 
 
 class MemoryUpdateRequest(BaseModel):
     category: Literal["PROFILE", "HABIT", "GOAL"]
     content: str = Field(..., min_length=1, max_length=200)
+    expires_at: datetime | None = None
 
 
 class MemoryResponse(BaseModel):
@@ -189,6 +192,8 @@ class MemoryResponse(BaseModel):
     content: str
     source_type: str
     updated_at: datetime
+    expires_at: datetime | None = None
+    is_expired: bool = False
 
 
 # -------------------- Chat & Tool Calling DTOs --------------------

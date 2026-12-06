@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.agent.memory_worker import begin_memory_write, campus_time, memory_payload, upsert_memory_with_dedup, validate_expiry
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.db.models import Memory, User
@@ -40,17 +40,9 @@ def list_memories(
         q = q.filter(Memory.category == category.upper())
     if keyword.strip():
         q = q.filter(Memory.content.contains(keyword.strip()))
-    rows = q.order_by(Memory.updated_at.desc()).all()
-    return [
-        MemoryResponse(
-            memory_id=r.memory_id,
-            category=r.category,
-            content=r.content,
-            source_type=r.source_type,
-            updated_at=r.updated_at,
-        )
-        for r in rows
-    ]
+    rows = q.order_by(Memory.updated_at.desc(), Memory.memory_id.desc()).all()
+    now = campus_time()
+    return [MemoryResponse(**memory_payload(row, now)) for row in rows]
 
 
 @router.post("", response_model=MemoryResponse)
@@ -59,27 +51,13 @@ def create_memory(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MemoryResponse:
-    from app.agent.memory_worker import upsert_memory_with_dedup
-
-    content = req.content.strip()
-    if not content:
-        raise HTTPException(status_code=400, detail="记忆内容不能为空")
-    res = upsert_memory_with_dedup(
-        db=db,
-        user_id=user.user_id,
-        category=req.category,
-        content=content,
-        source_type="MANUAL",
-    )
-    mem = db.query(Memory).filter(Memory.memory_id == res["memory_id"]).first()
-    assert mem is not None
-    return MemoryResponse(
-        memory_id=mem.memory_id,
-        category=mem.category,
-        content=mem.content,
-        source_type=mem.source_type,
-        updated_at=mem.updated_at,
-    )
+    try:
+        result = upsert_memory_with_dedup(
+            db, user.user_id, req.category, req.content, "MANUAL", req.expires_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MemoryResponse(**result)
 
 
 @router.put("/{memory_id}", response_model=MemoryResponse)
@@ -89,20 +67,23 @@ def update_memory(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MemoryResponse:
+    begin_memory_write(db)
     mem = db.query(Memory).filter(Memory.memory_id == memory_id, Memory.user_id == user.user_id).first()
     if not mem:
         raise HTTPException(status_code=404, detail="记忆条目不存在")
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="记忆内容不能为空")
+    if "expires_at" in req.model_fields_set:
+        try:
+            mem.expires_at = validate_expiry(req.expires_at)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     mem.category = req.category
-    mem.content = req.content.strip()
+    mem.content = content
     db.commit()
     db.refresh(mem)
-    return MemoryResponse(
-        memory_id=mem.memory_id,
-        category=mem.category,
-        content=mem.content,
-        source_type=mem.source_type,
-        updated_at=mem.updated_at,
-    )
+    return MemoryResponse(**memory_payload(mem))
 
 
 @router.delete("/clear-all")
@@ -124,6 +105,7 @@ def delete_memory(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    begin_memory_write(db)
     mem = db.query(Memory).filter(Memory.memory_id == memory_id, Memory.user_id == user.user_id).first()
     if not mem:
         raise HTTPException(status_code=404, detail="记忆条目不存在")

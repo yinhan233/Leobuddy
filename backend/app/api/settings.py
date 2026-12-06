@@ -22,7 +22,7 @@ class LLMSettingsUpdateRequest(BaseModel):
     base_url: str = Field(default="https://api.deepseek.com/v1", min_length=8, max_length=255)
     model_name: str = Field(default="deepseek-chat", min_length=1, max_length=100)
     vlm_model: str | None = Field(default=None, max_length=100)
-    api_key: str = Field(..., min_length=6, max_length=256)
+    api_key: str | None = Field(default=None, min_length=6, max_length=256)
     is_active: bool = True
 
 
@@ -76,7 +76,7 @@ def get_llm_settings(
             "model_name": cfg.model_name,
             "vlm_model": cfg.vlm_model,
             "api_key_masked": mask_api_key(raw_key),
-            "effective_source": "user_byok" if cfg.is_active and raw_key else "system_default",
+            "effective_source": resolve_effective_llm_config(user, db)["source"],
         }
     return {
         "configured_by_user": False,
@@ -96,13 +96,19 @@ def save_llm_settings(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    encrypted = encrypt_secret(req.api_key.strip())
     cfg = db.query(UserLLMConfig).filter(UserLLMConfig.user_id == user.user_id).first()
+    base_url = req.base_url.strip().rstrip("/")
+    raw_key = (req.api_key or "").strip()
+    if not raw_key and cfg and base_url == cfg.base_url:
+        raw_key = decrypt_secret(cfg.api_key_encrypted)
+    if len(raw_key) < 6:
+        raise HTTPException(status_code=400, detail="请输入有效的 API Key。更换 API 地址时需重新填写。")
+    encrypted = encrypt_secret(raw_key)
     if not cfg:
         cfg = UserLLMConfig(
             user_id=user.user_id,
             provider_name=req.provider_name.strip(),
-            base_url=req.base_url.strip().rstrip("/"),
+            base_url=base_url,
             model_name=req.model_name.strip(),
             vlm_model=req.vlm_model.strip() if req.vlm_model else None,
             api_key_encrypted=encrypted,
@@ -111,7 +117,7 @@ def save_llm_settings(
         db.add(cfg)
     else:
         cfg.provider_name = req.provider_name.strip()
-        cfg.base_url = req.base_url.strip().rstrip("/")
+        cfg.base_url = base_url
         cfg.model_name = req.model_name.strip()
         cfg.vlm_model = req.vlm_model.strip() if req.vlm_model else None
         cfg.api_key_encrypted = encrypted
@@ -123,7 +129,7 @@ def save_llm_settings(
         "provider_name": cfg.provider_name,
         "base_url": cfg.base_url,
         "model_name": cfg.model_name,
-        "api_key_masked": mask_api_key(req.api_key.strip()),
+        "api_key_masked": mask_api_key(raw_key),
         "is_active": cfg.is_active,
     }
 
@@ -148,7 +154,13 @@ async def test_llm_settings(
     effective = resolve_effective_llm_config(user, db)
     base_url = (req.base_url or effective["base_url"]).strip().rstrip("/")
     model_name = (req.model_name or effective["model_name"]).strip()
-    api_key = (req.api_key or effective["api_key"]).strip()
+    api_key = (req.api_key or "").strip()
+    if not api_key:
+        saved = db.query(UserLLMConfig).filter(UserLLMConfig.user_id == user.user_id).first()
+        if req.base_url and saved and base_url == saved.base_url:
+            api_key = decrypt_secret(saved.api_key_encrypted)
+        elif not req.base_url:
+            api_key = effective["api_key"]
 
     if not api_key:
         raise HTTPException(status_code=400, detail="请先填入有效的 API Key 再测试连通性")

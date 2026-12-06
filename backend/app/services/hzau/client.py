@@ -9,13 +9,14 @@ import urllib.parse
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
-from app.core.cache import hzau_session_cache
+from app.core.cache import hzau_session_cache, hzau_user_sessions
 from app.core.config import settings
 from app.schemas.dto import (
     HzauCourseDTO,
@@ -48,6 +49,39 @@ DEFAULT_SECTION_END: dict[int, str] = {
     5: "14:50", 6: "15:50", 7: "17:00", 8: "18:00",
     9: "19:50", 10: "20:50", 11: "21:50", 12: "22:45",
 }
+
+PORTAL_SESSION_TTL = 1800
+
+
+class PortalSessionExpired(RuntimeError):
+    pass
+
+
+class PortalLoginRejected(RuntimeError):
+    def __init__(self, message: str, captcha_required: bool) -> None:
+        super().__init__(message)
+        self.captcha_required = captcha_required
+
+
+def bind_portal_session(user_id: int, session_id: str) -> None:
+    session = hzau_session_cache.get(session_id)
+    if session and session.get("authenticated"):
+        previous = hzau_user_sessions.get(str(user_id))
+        if previous and previous != session_id:
+            hzau_session_cache.delete(previous)
+        session["user_id"] = user_id
+        hzau_session_cache.set(session_id, session, ttl=PORTAL_SESSION_TTL)
+        hzau_user_sessions.set(str(user_id), session_id, ttl=PORTAL_SESSION_TTL)
+
+
+def portal_session_id(user_id: int, requested_id: str = "") -> str:
+    current_id = hzau_user_sessions.get(str(user_id))
+    session = hzau_session_cache.get(current_id) if current_id else None
+    if not session or (requested_id and requested_id != current_id):
+        raise PortalSessionExpired("校园会话已失效，请重新登录校园账号。")
+    if session.get("user_id") != user_id:
+        raise PortalSessionExpired("校园会话与当前账号不匹配，请重新登录。")
+    return current_id
 
 
 def _build_ssl_context() -> ssl.SSLContext:
@@ -113,13 +147,13 @@ def _monday_sunday_range(ref: datetime | None = None) -> tuple[str, str]:
 
 
 def _current_default_term() -> tuple[str, str]:
-    now = datetime.now()
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
     xnm = str(now.year if now.month >= 8 else now.year - 1)
     xqm = "3" if now.month >= 8 or now.month == 1 else "12"
     return xnm, xqm
 
 
-def _make_client(cookies: dict[str, str] | None = None) -> httpx.AsyncClient:
+def _make_client(cookies: httpx.Cookies | None = None) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         headers={"User-Agent": USER_AGENT},
         cookies=cookies or {},
@@ -156,9 +190,10 @@ async def init_portal_login() -> dict[str, Any]:
         hzau_session_cache.set(
             session_id,
             {
-                "cookies": dict(client.cookies),
+                "cookies": httpx.Cookies(client.cookies),
                 "execution": execution,
                 "public_key": public_key,
+                "captcha_required": captcha_show,
                 "authenticated": False,
             },
             ttl=600,
@@ -174,12 +209,12 @@ async def init_portal_login() -> dict[str, Any]:
 
 async def refresh_portal_captcha(session_id: str) -> str:
     sess = hzau_session_cache.get(session_id)
-    if not sess:
+    if not sess or sess.get("authenticated"):
         raise ValueError("登录会话已过期，请重新初始化")
     async with _make_client(sess["cookies"]) as client:
         resp = await _req_retry(client, "GET", f"{CAS_BASE}/captcha.jpg")
         resp.raise_for_status()
-        sess["cookies"].update(dict(client.cookies))
+        sess["cookies"] = httpx.Cookies(client.cookies)
         hzau_session_cache.set(session_id, sess, ttl=600)
         return base64.b64encode(resp.content).decode("ascii")
 
@@ -198,7 +233,7 @@ def _parse_zfsoft_kb_list(
     }
 
     courses: list[HzauCourseDTO] = []
-    seen: set[tuple[str, int, str]] = set()
+    seen: set[tuple[str, int, str, str, str]] = set()
     for item in kb_json.get("kbList") or []:
         name = str(item.get("kcmc") or "").strip()
         if not name:
@@ -215,12 +250,13 @@ def _parse_zfsoft_kb_list(
         st = sec_start.get(s_idx, DEFAULT_SECTION_START.get(s_idx, "08:00"))
         et = sec_end.get(e_idx, DEFAULT_SECTION_END.get(e_idx, "09:50"))
 
-        dedup_key = (name, day, st)
+        zcd = str(item.get("zcd") or "1-18周").strip()
+        location = str(item.get("cdmc") or "华农教室").strip()
+        dedup_key = (name, day, st, zcd, location)
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
 
-        zcd = str(item.get("zcd") or "1-18周").strip()
         courses.append(
             HzauCourseDTO(
                 id=f"hzau-{uuid.uuid4().hex[:6]}",
@@ -230,7 +266,7 @@ def _parse_zfsoft_kb_list(
                 section_end=e_idx,
                 start_time=st,
                 end_time=et,
-                location=str(item.get("cdmc") or "华农教室").strip(),
+                location=location,
                 instructor=str(item.get("xm") or "").strip(),
                 week_range=zcd,
                 note=f"{zcd} | 第{jcs}节 | 本研一体化平台",
@@ -265,8 +301,9 @@ async def _fetch_section_timings(client: httpx.AsyncClient, portal_headers: dict
 async def _ensure_byjxyt_sso(client: httpx.AsyncClient) -> tuple[str, str]:
     fallback_xnm, fallback_xqm = _current_default_term()
     home_resp = await _req_retry(client, "GET", f"{BYJXYT_BASE}/swlogin")
-    if home_resp.status_code != 200 or "byjxyt.hzau.edu.cn" not in str(home_resp.url):
-        return fallback_xnm, fallback_xqm
+    home_resp.raise_for_status()
+    if home_resp.url.host != "byjxyt.hzau.edu.cn":
+        raise PortalSessionExpired("本研一体化平台未完成身份认证，请重新登录校园账号。")
     soup = BeautifulSoup(home_resp.text, "html.parser")
     dqxnm_el = soup.find("input", {"id": "dqxnm"})
     dqxqm_el = soup.find("input", {"id": "dqxqm"})
@@ -285,11 +322,14 @@ async def login_portal_and_sync(
     if not username.strip() or not password:
         raise ValueError("学号和密码不能为空")
 
-    if not session_id or not hzau_session_cache.get(session_id):
-        init_res = await init_portal_login()
-        session_id = init_res["session_id"]
+    if not session_id:
+        session_id = (await init_portal_login())["session_id"]
 
     sess = hzau_session_cache.get(session_id)
+    if not sess or sess.get("authenticated"):
+        raise ValueError("登录页面已过期，请重新获取验证码。")
+    if sess.get("captcha_required") and not captcha.strip():
+        raise PortalLoginRejected("请输入图形验证码。", True)
     encoded_pw = _rsa_encrypt_pkcs1v15(sess["public_key"], password)
 
     async with _make_client(sess["cookies"]) as client:
@@ -309,6 +349,7 @@ async def login_portal_and_sync(
             client,
             "POST",
             f"{CAS_BASE}/login",
+            retries=1,
             params={"service": PORTAL_URL},
             data=form_data,
         )
@@ -320,15 +361,15 @@ async def login_portal_and_sync(
             new_exec = soup.find("input", {"name": "execution"})
             if new_exec and new_exec.get("value"):
                 sess["execution"] = new_exec["value"]
-            sess["cookies"].update(dict(client.cookies))
+            captcha_required = bool(re.search(r"var\s+casServerCaptchaShow\s*=\s*true", login_post.text, re.I))
+            sess["cookies"] = httpx.Cookies(client.cookies)
+            sess["captcha_required"] = captcha_required
             hzau_session_cache.set(session_id, sess, ttl=600)
 
             err_msg = "统一身份认证失败，请核对学号、密码或验证码。"
-            if "验证码" in login_post.text:
-                err_msg = "需要输入或刷新图形验证码，请核对后重试。"
-            elif "用户名或密码" in login_post.text or "Bad credentials" in login_post.text:
+            if "用户名或密码" in login_post.text or "Bad credentials" in login_post.text:
                 err_msg = "学号或统一认证密码错误。"
-            raise RuntimeError(err_msg)
+            raise PortalLoginRejected(err_msg, captcha_required)
 
         claims = _decode_jwt_payload(ticket)
         id_token = str(claims.get("idToken") or ticket)
@@ -338,43 +379,66 @@ async def login_portal_and_sync(
             "X-Terminal-Info": "PC",
         }
 
-        sec_start, sec_end = await _fetch_section_timings(client, portal_headers)
-        xnm, xqm = await _ensure_byjxyt_sso(client)
-
-        courses: list[HzauCourseDTO] = []
-        stu_info: dict[str, str] = {}
-        for yr, tm in [(xnm, xqm), ("2026", "3"), ("2025", "12")]:
-            kb_resp = await _req_retry(
-                client,
-                "POST",
-                f"{BYJXYT_BASE}/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151",
-                data={"xnm": yr, "xqm": tm, "kzlx": "ck", "xsdm": ""},
-            )
-            if kb_resp.status_code == 200 and "kbList" in kb_resp.text:
-                courses, stu_info = _parse_zfsoft_kb_list(kb_resp.json(), sec_start, sec_end)
-                if courses:
-                    break
-
-        # 保留已认证 Cookie 供后续查询成绩/考试/空闲教室免密使用（TTL 30分钟）
+        hzau_session_cache.delete(session_id)
+        session_id = uuid.uuid4().hex
         hzau_session_cache.set(
             session_id,
             {
-                "cookies": dict(client.cookies),
+                "cookies": httpx.Cookies(client.cookies),
                 "portal_headers": portal_headers,
-                "xnm": xnm,
-                "xqm": xqm,
+                "user_name": str(claims.get("name") or username.strip()),
                 "authenticated": True,
             },
-            ttl=1800,
+            ttl=PORTAL_SESSION_TTL,
         )
 
+    try:
+        return await asyncio.wait_for(fetch_portal_courses(session_id), timeout=settings.hzau_request_timeout)
+    except (httpx.HTTPError, ValueError, RuntimeError, TimeoutError):
+        return {
+            "session_id": session_id,
+            "user_name": str(claims.get("name") or username.strip()),
+            "org_name": "华中农业大学",
+            "source": "HZAU_CAS",
+            "courses": [],
+            "sync_error": "课表暂未同步。请确认校园网络已连接，再到课表日程重试。",
+        }
+
+
+async def fetch_portal_courses(session_id: str) -> dict[str, Any]:
+    sess = hzau_session_cache.get(session_id)
+    if not sess or not sess.get("authenticated"):
+        raise PortalSessionExpired("校园会话已失效，请重新登录校园账号。")
+    async with _make_client(sess["cookies"]) as client:
+        xnm, xqm = await _ensure_byjxyt_sso(client)
+        kb_resp = await _req_retry(
+            client,
+            "POST",
+            f"{BYJXYT_BASE}/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151",
+            data={"xnm": xnm, "xqm": xqm, "kzlx": "ck", "xsdm": ""},
+        )
+        kb_resp.raise_for_status()
+        if kb_resp.url.host != "byjxyt.hzau.edu.cn":
+            raise PortalSessionExpired("教务会话已失效，请重新登录校园账号。")
+        payload = kb_resp.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("kbList"), list):
+            raise ValueError("教务平台未返回有效的课表数据。")
+        sec_start, sec_end = await _fetch_section_timings(client, sess.get("portal_headers") or {})
+        courses, stu_info = _parse_zfsoft_kb_list(payload, sec_start, sec_end)
+        semester = f"{xnm}-{int(xnm) + 1}-{2 if xqm == '12' else 1}"
+        sess.update(cookies=httpx.Cookies(client.cookies), xnm=xnm, xqm=xqm, semester=semester,
+                    section_start=sec_start, section_end=sec_end)
+
     start_date, end_date = _monday_sunday_range()
-    user_name = stu_info.get("name") or str(claims.get("name") or claims.get("sub") or username.strip())
+    user_name = stu_info.get("name") or sess["user_name"]
     org_parts = [p for p in [stu_info.get("college"), stu_info.get("major")] if p]
     return {
         "session_id": session_id,
         "user_name": user_name,
         "org_name": " · ".join(org_parts) if org_parts else "华中农业大学",
+        "college": stu_info.get("college"),
+        "major": stu_info.get("major"),
+        "semester": semester,
         "week_range": f"{start_date} ~ {end_date}",
         "raw_event_count": len(courses),
         "courses": courses,
@@ -388,6 +452,32 @@ def _compute_weighted_gpa(grades: list[HzauGradeDTO]) -> tuple[float, float]:
         return 0.0, 0.0
     weighted = sum(g.credit * g.gpa for g in grades if g.credit > 0) / total_credits
     return round(weighted, 3), round(total_credits, 2)
+
+
+async def _query_academic_items(
+    client: httpx.AsyncClient, path: str, xnm: str, xqm: str, page_size: int
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        response = await _req_retry(
+            client, "POST", f"{BYJXYT_BASE}/{path}",
+            data={
+                "xnm": xnm, "xqm": xqm, "_search": "false",
+                "queryModel.showCount": str(page_size), "queryModel.currentPage": str(page),
+            },
+        )
+        response.raise_for_status()
+        if response.url.host != "byjxyt.hzau.edu.cn":
+            raise PortalSessionExpired("教务会话已失效，请重新登录校园账号。")
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            raise ValueError("教务平台未返回有效的查询结果。")
+        rows = payload["items"]
+        items.extend(rows)
+        if not rows or page >= int(payload.get("totalPage") or 1):
+            return items
+        page += 1
 
 
 async def query_grades(
@@ -404,56 +494,47 @@ async def query_grades(
         tm = xqm
         try:
             async with _make_client(sess["cookies"]) as client:
-                resp = await _req_retry(
-                    client,
-                    "POST",
-                    f"{BYJXYT_BASE}/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005",
-                    data={
-                        "xnm": yr,
-                        "xqm": tm,
-                        "_search": "false",
-                        "queryModel.showCount": "200",
-                        "queryModel.currentPage": "1",
-                    },
+                if not sess.get("xnm"):
+                    await _ensure_byjxyt_sso(client)
+                items = await _query_academic_items(
+                    client, "cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005", yr, tm, 200,
                 )
-                if resp.status_code == 200 and "items" in resp.text:
-                    items = resp.json().get("items") or []
-                    parsed: list[HzauGradeDTO] = []
-                    for row in items:
-                        try:
-                            credit = float(row.get("xf") or 0)
-                        except ValueError:
-                            credit = 0.0
-                        try:
-                            gpa = float(row.get("jd") or 0)
-                        except ValueError:
-                            gpa = 0.0
-                        parsed.append(
-                            HzauGradeDTO(
-                                course_name=str(row.get("kcmc") or "").strip(),
-                                credit=credit,
-                                score=str(row.get("cj") or "").strip(),
-                                gpa=gpa,
-                                course_type=str(row.get("kcxzmc") or "").strip(),
-                                academic_year=str(row.get("xnmmc") or yr or "全部学年").strip(),
-                                semester=str(row.get("xqmmc") or tm or "全部").strip(),
-                            )
+                parsed: list[HzauGradeDTO] = []
+                for row in items:
+                    try:
+                        credit = float(row.get("xf") or 0)
+                    except ValueError:
+                        credit = 0.0
+                    try:
+                        gpa = float(row.get("jd") or 0)
+                    except ValueError:
+                        gpa = 0.0
+                    parsed.append(
+                        HzauGradeDTO(
+                            course_name=str(row.get("kcmc") or "").strip(),
+                            credit=credit,
+                            score=str(row.get("cj") or "").strip(),
+                            gpa=gpa,
+                            course_type=str(row.get("kcxzmc") or "").strip(),
+                            academic_year=str(row.get("xnmmc") or yr or "全部学年").strip(),
+                            semester=str(row.get("xqmmc") or tm or "全部").strip(),
                         )
-                    avg_gpa, total_cr = _compute_weighted_gpa(parsed)
-                    return HzauGradesResponse(
-                        source="HZAU_BYJXYT",
-                        academic_year=yr or "全部学年",
-                        semester=tm or "全部",
-                        weighted_gpa=avg_gpa,
-                        total_credits=total_cr,
-                        grades=parsed,
                     )
+                avg_gpa, total_cr = _compute_weighted_gpa(parsed)
+                return HzauGradesResponse(
+                    source="HZAU_BYJXYT",
+                    academic_year=yr or "全部学年",
+                    semester=tm or "全部",
+                    weighted_gpa=avg_gpa,
+                    total_credits=total_cr,
+                    grades=parsed,
+                )
         except Exception:
             if not allow_mock:
                 raise
 
     if not allow_mock:
-        raise RuntimeError("未提供有效的华农认证会话，无法在线查询成绩")
+        raise PortalSessionExpired("校园会话已失效，请重新登录校园账号。")
 
     avg_gpa, total_cr = _compute_weighted_gpa(MOCK_GRADES)
     return HzauGradesResponse(
@@ -479,42 +560,35 @@ async def query_exams(
         tm = xqm or sess.get("xqm") or _current_default_term()[1]
         try:
             async with _make_client(sess["cookies"]) as client:
-                resp = await _req_retry(
-                    client,
-                    "POST",
-                    f"{BYJXYT_BASE}/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105",
-                    data={
-                        "xnm": yr,
-                        "xqm": tm,
-                        "queryModel.showCount": "100",
-                        "queryModel.currentPage": "1",
-                    },
+                if not sess.get("xnm"):
+                    yr, tm = await _ensure_byjxyt_sso(client)
+                    yr, tm = xnm or yr, xqm or tm
+                items = await _query_academic_items(
+                    client, "kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105", yr, tm, 100,
                 )
-                if resp.status_code == 200 and "items" in resp.text:
-                    items = resp.json().get("items") or []
-                    exams = [
-                        HzauExamDTO(
-                            course_name=str(row.get("kcmc") or "").strip(),
-                            exam_time=str(row.get("kssj") or "").strip(),
-                            location=str(row.get("cdmc") or "").strip(),
-                            seat_no=str(row.get("zwh") or "").strip(),
-                            exam_name=str(row.get("ksmc") or "").strip(),
-                            exam_mode=str(row.get("ksfs") or "").strip(),
-                        )
-                        for row in items
-                    ]
-                    return HzauExamsResponse(
-                        source="HZAU_BYJXYT",
-                        academic_year=yr,
-                        semester=tm,
-                        exams=exams,
+                exams = [
+                    HzauExamDTO(
+                        course_name=str(row.get("kcmc") or "").strip(),
+                        exam_time=str(row.get("kssj") or "").strip(),
+                        location=str(row.get("cdmc") or "").strip(),
+                        seat_no=str(row.get("zwh") or "").strip(),
+                        exam_name=str(row.get("ksmc") or "").strip(),
+                        exam_mode=str(row.get("ksfs") or "").strip(),
                     )
+                    for row in items
+                ]
+                return HzauExamsResponse(
+                    source="HZAU_BYJXYT",
+                    academic_year=yr,
+                    semester=tm,
+                    exams=exams,
+                )
         except Exception:
             if not allow_mock:
                 raise
 
     if not allow_mock:
-        raise RuntimeError("未提供有效的华农认证会话，无法在线查询考试安排")
+        raise PortalSessionExpired("校园会话已失效，请重新登录校园账号。")
 
     return HzauExamsResponse(
         source="MOCK_SNAPSHOT",

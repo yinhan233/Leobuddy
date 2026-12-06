@@ -38,20 +38,20 @@ void main() {
     expect(week.id, defaultTeachingWeekId);
     expect(week.number, 14);
     expect(week.label, '第 14 教学周 (12.01 - 12.07)');
-    expect(board.selectedTodos, hasLength(3));
-    expect(board.selectedTodos.first.remainingMinutes(week.demoNow), 18 * 60);
-    expect(board.selectedTodos.first.isUrgent(week.demoNow), isTrue);
+    expect(board.selectedTodos, hasLength(1));
+    expect(board.selectedTodos.first.remainingMinutes(week.now), 18 * 60);
+    expect(board.selectedTodos.first.isUrgent(week.now), isTrue);
 
     final exactly24Hours = DdlItem(
       id: 'boundary-24h',
       title: '边界',
       courseLabel: '演示',
       weekId: week.id,
-      due: week.demoNow.add(const Duration(hours: 24)),
+      due: week.now.add(const Duration(hours: 24)),
     );
-    expect(exactly24Hours.isUrgent(week.demoNow), isFalse);
+    expect(exactly24Hours.isUrgent(week.now), isFalse);
     expect(
-      exactly24Hours.copyWith().remainingMinutes(week.demoNow),
+      exactly24Hours.copyWith().remainingMinutes(week.now),
       24 * 60,
     );
   });
@@ -97,7 +97,6 @@ void main() {
     notifier.addTodo(
       title: '本地新增待办',
       courseLabel: '软件工程',
-      weekId: defaultTeachingWeekId,
       due: DateTime.utc(2025, 12, 11, 18),
     );
     final added = container.read(scheduleBoardProvider).todos.last;
@@ -118,8 +117,20 @@ void main() {
   test('free slots avoid busy blocks and adoption keeps its target week', () {
     final container = _container();
     final notifier = container.read(scheduleBoardProvider.notifier);
-    final slots = notifier.findFreeSlots('os-lab-report');
+    final slots = notifier.findFreeSlots(softwareDesignTaskId);
     expect(slots, isNotEmpty);
+    final board = container.read(scheduleBoardProvider);
+    final due = board.selectedTodos.single.due;
+    for (final slot in slots) {
+      expect(
+          slot.date!
+              .add(Duration(minutes: slot.startMinute))
+              .isBefore(board.selectedWeek.now),
+          isFalse);
+      expect(slot.date!.add(Duration(minutes: slot.endMinute)).isAfter(due),
+          isFalse);
+      expect(slot.weekday, DateTime.sunday);
+    }
     expect(
       findScheduleConflicts(
         container.read(scheduleBoardProvider).selectedWeek,
@@ -169,13 +180,13 @@ void main() {
     await _pumpSchedule(tester, wide: false);
     await tester.tap(find.byKey(const Key('schedule-section-todos')));
     await tester.pump();
-    expect(find.text('待办清单 (3)'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('todo-check-os-lab-report')));
+    expect(find.text('待办清单 (1)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('todo-check-software-design-docs')));
     await tester.pump();
     expect(
       tester
           .widget<Checkbox>(
-            find.byKey(const Key('todo-check-os-lab-report')),
+            find.byKey(const Key('todo-check-software-design-docs')),
           )
           .value,
       isTrue,
@@ -190,7 +201,9 @@ void main() {
     await tester.tap(find.byKey(const Key('save-todo-button')));
     await tester.pump();
     expect(find.text('新的实验任务'), findsOneWidget);
-    expect(find.text('待办清单 (4)'), findsOneWidget);
+    expect(find.text('待办清单 (3)'), findsOneWidget);
+    expect(find.text('操作系统实验报告'), findsOneWidget);
+    expect(find.text('六级听力复盘'), findsOneWidget);
   });
 
   testWidgets('sync validates locally, applies mock and closes without network',

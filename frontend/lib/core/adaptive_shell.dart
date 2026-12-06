@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../screens/campus_query_screen.dart';
 import '../screens/chat_workspace_screen.dart';
-import '../screens/memory_hub_screen.dart';
 import '../screens/schedule_board_screen.dart';
+import '../screens/settings_screen.dart';
+import 'auth_state.dart';
 import 'shell_tab.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
@@ -16,6 +18,7 @@ class AdaptiveShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedTab = ref.watch(selectedShellTabProvider);
+    final session = ref.watch(authSessionProvider);
 
     void selectTab(ShellTab tab) {
       ref.read(selectedShellTabProvider.notifier).state = tab;
@@ -24,17 +27,42 @@ class AdaptiveShell extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= wideLayoutMinWidth;
-        final content = switch (selectedTab) {
+        final screen = switch (selectedTab) {
           ShellTab.chat => ChatWorkspaceScreen(wideLayout: isWide),
           ShellTab.schedule => ScheduleBoardScreen(wideLayout: isWide),
-          ShellTab.memory => MemoryHubScreen(wideLayout: isWide),
+          ShellTab.campus => CampusQueryScreen(wideLayout: isWide),
+          ShellTab.settings => SettingsScreen(wideLayout: isWide),
         };
+        final content = session?.isDemo == true
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ColoredBox(
+                    color: AppColors.brandSubtle,
+                    child: Padding(
+                      padding:
+                          EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      child: Text('演示模式', style: AppTextStyles.caption),
+                    ),
+                  ),
+                  Expanded(child: screen),
+                ],
+              )
+            : screen;
         if (isWide) {
           return Scaffold(
             backgroundColor: AppColors.canvas,
             body: Row(
               children: [
-                _WideSidebar(selectedTab: selectedTab, onSelected: selectTab),
+                _WideSidebar(
+                  selectedTab: selectedTab,
+                  onSelected: selectTab,
+                  avatar: session?.isDemo == false
+                      ? (session?.profile['username'] as String? ?? '我')
+                          .characters
+                          .first
+                      : '我',
+                ),
                 Expanded(child: SafeArea(child: content)),
               ],
             ),
@@ -55,7 +83,10 @@ class AdaptiveShell extends ConsumerWidget {
 }
 
 class _WideSidebar extends StatelessWidget {
-  const _WideSidebar({required this.selectedTab, required this.onSelected});
+  const _WideSidebar(
+      {required this.selectedTab,
+      required this.onSelected,
+      required this.avatar});
 
   static const _width = 64.0;
   static const _targetSize = 48.0;
@@ -63,6 +94,7 @@ class _WideSidebar extends StatelessWidget {
 
   final ShellTab selectedTab;
   final ValueChanged<ShellTab> onSelected;
+  final String avatar;
 
   @override
   Widget build(BuildContext context) {
@@ -109,13 +141,19 @@ class _WideSidebar extends StatelessWidget {
               Semantics(
                 label: '当前用户头像',
                 excludeSemantics: true,
-                child: CircleAvatar(
-                  radius: _avatarSize / 2,
-                  backgroundColor: AppColors.brandSubtle,
-                  child: Text(
-                    '我',
-                    style: AppTextStyles.caption.copyWith(
-                      color: AppColors.brand,
+                button: true,
+                onTap: () => onSelected(ShellTab.settings),
+                child: Tooltip(
+                  message: '账号设置',
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => onSelected(ShellTab.settings),
+                    child: CircleAvatar(
+                      radius: _avatarSize / 2,
+                      backgroundColor: AppColors.brandSubtle,
+                      child: Text(avatar,
+                          style: AppTextStyles.caption
+                              .copyWith(color: AppColors.brand)),
                     ),
                   ),
                 ),

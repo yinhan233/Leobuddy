@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import '../core/api_client.dart';
 import '../core/auth_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
@@ -16,11 +19,17 @@ class LoginDemoScreen extends ConsumerStatefulWidget {
 class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
   final _studentIdController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _captchaController = TextEditingController();
   final _studentIdFocusNode = FocusNode();
   final _passwordFocusNode = FocusNode();
 
   bool _obscurePassword = true;
   bool _showValidationErrors = false;
+  bool _busy = false;
+  Json? _challenge;
+  String? _loginError;
+
+  bool get _needsCaptcha => _challenge?['captcha_required'] == true;
 
   String? get _studentIdError {
     return _studentIdController.text.trim().isEmpty ? '请输入华农学号' : null;
@@ -47,6 +56,7 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
       ..dispose();
     _studentIdFocusNode.dispose();
     _passwordFocusNode.dispose();
+    _captchaController.dispose();
     super.dispose();
   }
 
@@ -56,7 +66,8 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_busy) return;
     final studentIdError = _studentIdError;
     final passwordError = _passwordError;
     setState(() => _showValidationErrors = true);
@@ -69,12 +80,84 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
       _passwordFocusNode.requestFocus();
       return;
     }
-    _enterWorkspace();
+    if (_needsCaptcha && _captchaController.text.trim().isEmpty) {
+      setState(() => _loginError = '请输入图形验证码。');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    final api = ref.read(guestApiProvider);
+    setState(() {
+      _busy = true;
+      _loginError = null;
+    });
+    try {
+      if (_challenge == null) {
+        final challenge = await api.get('/api/hzau/login-init');
+        if (!mounted) return;
+        setState(() => _challenge = challenge);
+        if (_needsCaptcha) return;
+      }
+      final response = await api.post('/api/hzau/portal-login', {
+        'username': _studentIdController.text.trim(),
+        'password': _passwordController.text,
+        'session_id': _challenge!['session_id'],
+        'captcha': _captchaController.text.trim(),
+      });
+      if (!mounted) return;
+      ref.read(authSessionProvider.notifier).state =
+          AuthSession.campus(response);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _loginError = error.message);
+      if (error.details?['captcha_required'] == true || _needsCaptcha) {
+        await _loadCaptcha();
+      } else if (error.status == 400 || error.status == 502) {
+        _challenge = null;
+      }
+    } catch (error) {
+      if (mounted) setState(() => _loginError = apiErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  void _enterWorkspace() {
+  Future<void> _loadCaptcha() async {
+    final api = ref.read(guestApiProvider);
+    final challenge = _challenge;
+    try {
+      if (challenge == null) return;
+      final image = await api.get('/api/hzau/captcha', query: {
+        'session_id': challenge['session_id'] as String,
+      });
+      if (!mounted) return;
+      _captchaController.clear();
+      setState(() => _challenge = {
+            ...challenge,
+            ...image,
+            'captcha_required': true,
+          });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _challenge = null;
+        _loginError = apiErrorMessage(error);
+      });
+    }
+  }
+
+  Future<void> _refreshCaptcha() async {
+    setState(() {
+      _busy = true;
+      _loginError = null;
+    });
+    await _loadCaptcha();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  void _enterDemo() {
     FocusScope.of(context).unfocus();
-    ref.read(isLoggedInProvider.notifier).state = true;
+    ref.read(authSessionProvider.notifier).state = const AuthSession.demo();
   }
 
   InputDecoration _inputDecoration({
@@ -265,7 +348,7 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                               if (studentIdError != null)
                                 _fieldError(studentIdError),
                               const SizedBox(height: AppSpacing.md),
-                              _fieldLabel('登录密码'),
+                              _fieldLabel('统一身份认证密码'),
                               const SizedBox(height: AppSpacing.xs),
                               SizedBox(
                                 height: 48,
@@ -309,14 +392,43 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                               ),
                               if (passwordError != null)
                                 _fieldError(passwordError),
+                              if (_needsCaptcha) ...[
+                                const SizedBox(height: AppSpacing.md),
+                                _fieldLabel('图形验证码'),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        key: const Key('captcha-field'),
+                                        controller: _captchaController,
+                                        enabled: !_busy,
+                                        onSubmitted: (_) => _submit(),
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.xs),
+                                    if (_challenge?['captcha_image_b64']
+                                        case final String image)
+                                      Image.memory(base64Decode(image),
+                                          height: 38, width: 84),
+                                    IconButton(
+                                      tooltip: '刷新验证码',
+                                      onPressed: _busy ? null : _refreshCaptcha,
+                                      icon: const Icon(LucideIcons.refreshCw,
+                                          size: 17),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              if (_loginError != null)
+                                _fieldError(_loginError!),
                               const SizedBox(height: AppSpacing.lg),
                               SizedBox(
                                 height: 40,
                                 child: FilledButton(
                                   key: const Key('login-submit-button'),
                                   style: primaryButtonStyle,
-                                  onPressed: _submit,
-                                  child: const Text('登录工作台'),
+                                  onPressed: _busy ? null : _submit,
+                                  child: Text(_busy ? '正在认证并同步课表…' : '登录工作台'),
                                 ),
                               ),
                               const SizedBox(height: AppSpacing.lg),
@@ -346,7 +458,7 @@ class _LoginDemoScreenState extends ConsumerState<LoginDemoScreen> {
                                 child: OutlinedButton(
                                   key: const Key('demo-login-button'),
                                   style: demoButtonStyle,
-                                  onPressed: _enterWorkspace,
+                                  onPressed: _busy ? null : _enterDemo,
                                   child: const Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     mainAxisSize: MainAxisSize.min,

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from .crypto import encrypt_password
 
@@ -82,9 +82,12 @@ class CampusClient:
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = 30.0,
         session_path: str | Path | None = None,
+        *,
+        trust_env: bool = True,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._direct_opener = None if trust_env else build_opener(ProxyHandler({}))
         self.session_path = Path(session_path) if session_path else None
         self.username: str = ""
         self.portal_token: str = ""
@@ -145,7 +148,8 @@ class CampusClient:
 
         req = Request(url, data=data_bytes, headers=headers, method=method.upper())
         try:
-            with urlopen(req, timeout=self.timeout) as resp:
+            open_request = self._direct_opener.open if self._direct_opener else urlopen
+            with open_request(req, timeout=self.timeout) as resp:
                 status = resp.status
                 raw_text = resp.read().decode("utf-8", errors="replace")
         except HTTPError as exc:

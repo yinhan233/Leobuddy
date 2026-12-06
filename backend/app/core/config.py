@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     # 华农校园服务配置
     hzau_request_timeout: float = 20.0
     hzau_enable_mock_fallback: bool = True
+    hzau_enable_env_login: bool = False
     hzau_username: str = ""
     hzau_password: str = ""
 

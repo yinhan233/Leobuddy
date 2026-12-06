@@ -5,6 +5,7 @@ import uuid
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
+from app.agent.memory_worker import campus_time, habit_key, mentioned_periods, ordered_active_memories, study_location
 from app.db.models import Course, Memory, StudyTimeBlock
 
 # HZAU standard class timetable (sections 1..12), aligned with
@@ -46,19 +47,6 @@ _CANDIDATE_WINDOWS: tuple[tuple[str, str, str, str], ...] = (
     ("19:00", "21:00", "evening", "晚上 19:00-21:00"),
 )
 
-_LOCATION_KEYWORDS: tuple[tuple[str, str], ...] = (
-    ("第三综合楼", "第三综合楼"),
-    ("第四综合楼", "第四综合楼"),
-    ("第二综合楼", "第二综合楼"),
-    ("第一综合楼", "第一综合楼"),
-    ("逸夫楼", "逸夫楼"),
-    ("图书馆", "图书馆"),
-    ("三综", "第三综合楼"),
-    ("四综", "第四综合楼"),
-    ("二综", "第二综合楼"),
-    ("一综", "第一综合楼"),
-)
-
 _WEEKDAY_CHAR_MAP: dict[str, int] = {
     "一": 1,
     "二": 2,
@@ -77,10 +65,15 @@ _WEEKDAY_CHAR_MAP: dict[str, int] = {
     "7": 7,
 }
 
+_PERIOD_LABELS = {"morning": "上午", "afternoon": "下午", "evening": "晚上"}
+
 _NEGATIVE_MARKERS: tuple[str, ...] = (
     "不可",
     "不能",
     "不要",
+    "别排",
+    "别安排",
+    "不喜欢",
     "不排",
     "不安排",
     "避开",
@@ -99,7 +92,7 @@ _NEGATIVE_MARKERS: tuple[str, ...] = (
 
 def _to_naive_dt(value: datetime | str) -> datetime:
     dt = datetime.fromisoformat(value) if isinstance(value, str) else value
-    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+    return campus_time(dt)
 
 
 def _parse_hhmm(hhmm: str) -> time:
@@ -182,22 +175,20 @@ def check_block_conflicts(
 def _parse_memories(memories: list[Memory]) -> dict[str, Any]:
     preferred_location = "图书馆/综合楼"
     avoid_after_early8 = False
-    prefer_evening = False
+    preferred_period = None
     skip_weekday_periods: set[tuple[int, str]] = set()
 
     location_found = False
     for mem in memories:
-        content = getattr(mem, "content", None)
-        text = str(content if content is not None else mem).strip()
+        text = mem.content.strip()
         if not text:
             continue
 
-        if not location_found:
-            for keyword, canonical in _LOCATION_KEYWORDS:
-                if keyword in text:
-                    preferred_location = canonical
-                    location_found = True
-                    break
+        if not location_found and habit_key(text) == "study_location":
+            location = study_location(text)
+            if location:
+                preferred_location = location
+                location_found = True
 
         if "早八" in text:
             avoid_after_early8 = True
@@ -211,30 +202,22 @@ def _parse_memories(memories: list[Memory]) -> dict[str, Any]:
             clause_has_negative = any(neg in clause for neg in _NEGATIVE_MARKERS)
 
             weekday_matches = re.findall(r"(?:周|星期|礼拜)([一二三四五六日天1-7])", clause)
+            periods = mentioned_periods(clause)
             if weekday_matches and (clause_has_negative or text_has_negative):
-                periods: list[str] = []
-                if any(k in clause for k in ("晚上", "晚间", "夜间", "19:00", "20:00", "21:00", "19点")):
-                    periods.append("evening")
-                if any(k in clause for k in ("下午", "14:00", "16:10", "15:00", "17:00")):
-                    periods.append("afternoon")
-                if any(k in clause for k in ("上午", "早上", "10:10", "11:00")):
-                    periods.append("morning")
-                if not periods:
-                    periods = ["morning", "afternoon", "evening"]
                 for wd_char in weekday_matches:
                     wd = _WEEKDAY_CHAR_MAP.get(wd_char)
                     if wd is not None:
-                        for period in periods:
+                        for period in periods or _PERIOD_LABELS:
                             skip_weekday_periods.add((wd, period))
                 continue
 
-            if not clause_has_negative and ("晚上" in clause or "19:00" in clause):
-                prefer_evening = True
+            if preferred_period is None and periods and not clause_has_negative:
+                preferred_period = periods[0]
 
     return {
         "preferred_location": preferred_location,
         "avoid_after_early8": avoid_after_early8,
-        "prefer_evening": prefer_evening,
+        "preferred_period": preferred_period,
         "skip_weekday_periods": skip_weekday_periods,
     }
 
@@ -253,15 +236,15 @@ def generate_study_plan(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate a conflict-free personalized study plan before deadline."""
-    ref_now = _to_naive_dt(now) if now is not None else datetime.now()
+    ref_now = campus_time(now)
     dl = _to_naive_dt(deadline)
     earliest = ref_now + timedelta(minutes=15)
 
-    prefs = _parse_memories(memories)
-    preferred_location: str = prefs["preferred_location"]
-    avoid_after_early8: bool = prefs["avoid_after_early8"]
-    prefer_evening: bool = prefs["prefer_evening"]
-    skip_weekday_periods: set[tuple[int, str]] = prefs["skip_weekday_periods"]
+    habits = [mem for mem in memories if mem.category == "HABIT"]
+
+    def has_conflict(start: datetime, end: datetime) -> bool:
+        block = {"sub_title": title, "start_time": start, "end_time": end}
+        return bool(check_block_conflicts([block], courses, existing_blocks))
 
     candidates: list[dict[str, Any]] = []
     if earliest < dl:
@@ -272,9 +255,6 @@ def generate_study_plan(
             has_early8 = _has_early8_course(courses, weekday)
 
             for start_str, end_str, period, _label in _CANDIDATE_WINDOWS:
-                if (weekday, period) in skip_weekday_periods:
-                    continue
-
                 raw_start = datetime.combine(cur_date, _parse_hhmm(start_str))
                 raw_end = datetime.combine(cur_date, _parse_hhmm(end_str))
                 slot_start = max(raw_start, earliest)
@@ -284,46 +264,40 @@ def generate_study_plan(
                 if avail_minutes < 60:
                     continue
 
-                score = 10
-                reasons = ["无课程冲突"]
-                if period == "evening" and prefer_evening:
-                    score += 30
-                    reasons.append("匹配晚上高效学习偏好")
-                if period == "morning" and avoid_after_early8 and has_early8:
-                    score -= 50
-                    reasons.append("早八课后兜底时段")
-                reasons.append(f"推荐地点：{preferred_location}")
-                reason_text = "，".join(reasons)
-
-                probe_block = [{"sub_title": title, "start_time": slot_start, "end_time": slot_end}]
-                if not check_block_conflicts(probe_block, courses, existing_blocks):
-                    candidates.append(
-                        {
-                            "start_time": slot_start,
-                            "end_time": slot_end,
-                            "minutes": avail_minutes,
-                            "score": score,
-                            "reason": reason_text,
-                        }
-                    )
-                elif avail_minutes >= 120:
+                windows = [(slot_start, slot_end)]
+                if has_conflict(slot_start, slot_end):
+                    if avail_minutes < 120:
+                        continue
                     # Try splitting into 1-hour sub-windows if only part of the 2-hour window is busy.
-                    sub_windows = (
+                    sub_windows = [
                         (slot_start, slot_start + timedelta(minutes=60)),
                         (slot_end - timedelta(minutes=60), slot_end),
-                    )
-                    for sub_s, sub_e in sub_windows:
-                        sub_probe = [{"sub_title": title, "start_time": sub_s, "end_time": sub_e}]
-                        if not check_block_conflicts(sub_probe, courses, existing_blocks):
-                            candidates.append(
-                                {
-                                    "start_time": sub_s,
-                                    "end_time": sub_e,
-                                    "minutes": 60,
-                                    "score": score,
-                                    "reason": reason_text,
-                                }
-                            )
+                    ]
+                    windows = [(start, end) for start, end in sub_windows if not has_conflict(start, end)]
+
+                for start, end in windows:
+                    prefs = _parse_memories(ordered_active_memories(habits, start))
+                    if (weekday, period) in prefs["skip_weekday_periods"]:
+                        continue
+                    location = prefs["preferred_location"]
+                    score = 10
+                    reasons = ["无课程冲突"]
+                    if period == prefs["preferred_period"]:
+                        score += 30
+                        reasons.append(f"匹配{_PERIOD_LABELS[period]}学习偏好")
+                    if period == "morning" and prefs["avoid_after_early8"] and has_early8:
+                        score -= 50
+                        reasons.append("早八课后兜底时段")
+                    location_reason = "推荐地点" if location == "图书馆/综合楼" else "按记忆推荐"
+                    reasons.append(f"{location_reason} {location}")
+                    candidates.append({
+                        "start_time": start,
+                        "end_time": end,
+                        "minutes": int((end - start).total_seconds() // 60),
+                        "score": score,
+                        "location": location,
+                        "reason": "，".join(reasons),
+                    })
 
     candidates.sort(key=lambda item: (-item["score"], item["start_time"]))
 
@@ -351,6 +325,7 @@ def generate_study_plan(
                 "start_time": c_start,
                 "end_time": c_end,
                 "minutes": chunk_minutes,
+                "location": cand["location"],
                 "reason": cand["reason"],
             }
         )
@@ -367,7 +342,7 @@ def generate_study_plan(
                 "sub_title": sub_title,
                 "start_time": item["start_time"].isoformat(),
                 "end_time": item["end_time"].isoformat(),
-                "suggested_location": preferred_location,
+                "suggested_location": item["location"],
                 "plan_reason": item["reason"],
             }
         )

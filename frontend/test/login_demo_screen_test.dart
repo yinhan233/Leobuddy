@@ -1,7 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:leobuddy_app/core/adaptive_shell.dart';
+import 'package:leobuddy_app/core/api_client.dart';
 import 'package:leobuddy_app/main.dart';
 import 'package:leobuddy_app/screens/login_demo_screen.dart';
 
@@ -16,7 +21,31 @@ Future<void> _pumpLogin(WidgetTester tester) async {
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
-  await tester.pumpWidget(const ProviderScope(child: LeoBuddyApp()));
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      httpClientProvider.overrideWithValue(() => MockClient((request) async {
+            final body = switch (request.url.path) {
+              '/api/hzau/login-init' => {
+                  'session_id': 'fixture',
+                  'captcha_required': false
+                },
+              '/api/hzau/portal-login' => {
+                  'access_token': 'test-token',
+                  'user': {
+                    'is_demo': false,
+                    'username': '验收账号',
+                    'student_no': '2024317220001'
+                  },
+                },
+              '/api/chat/sessions' => {'sessions': []},
+              '/api/kb/documents' => {'documents': []},
+              _ => <String, dynamic>{},
+            };
+            return http.Response(jsonEncode(body), 200);
+          })),
+    ],
+    child: const LeoBuddyApp(),
+  ));
 }
 
 TextField _textField(WidgetTester tester, Key key) {
@@ -28,7 +57,7 @@ void _expectWorkspace() {
   expect(find.byType(AdaptiveShell), findsOneWidget);
   final navigation = find.byType(BottomNavigationBar);
   expect(navigation, findsOneWidget);
-  for (final label in ['对话', '课表日程', '个人记忆']) {
+  for (final label in ['对话', '课表日程', '校园查询', '设置']) {
     expect(find.descendant(of: navigation, matching: find.text(label)),
         findsOneWidget);
   }
@@ -66,6 +95,7 @@ void main() {
     await tester.tap(find.byKey(_loginButton));
     await tester.pump();
     _expectWorkspace();
+    expect(find.text('演示模式'), findsNothing);
   });
 
   testWidgets('demo bypasses invalid fields and enters the same shell',

@@ -75,14 +75,16 @@
 
 ---
 
-## 6. 个人长期记忆中心（Tab 3）
+## 6. 个人记忆中心
 
 - `GET /api/memories/stats`：返回实时分类计数 `{"ALL": 4, "PROFILE": 1, "HABIT": 2, "GOAL": 1}`
-- `GET /api/memories?category=ALL|PROFILE|HABIT|GOAL&keyword=`
-- `POST /api/memories`（自动执行同主题冲突覆盖去重）
-- `PUT /api/memories/{memory_id}`
+- `GET /api/memories?category=ALL|PROFILE|HABIT|GOAL&keyword=` 返回 `expires_at` 与 `is_expired`，可在记忆中心查看和续期。
+- `POST /api/memories` 接收分类、内容及可选的 `expires_at`。使用带时区的 ISO 8601 时间，例如 `2026-12-21T00:00:00+08:00`。传 `null` 表示长期有效。
+- `PUT /api/memories/{memory_id}` 更新内容或有效期。请求省略 `expires_at` 时沿用原期限。
 - `DELETE /api/memories/{memory_id}`
 - `DELETE /api/memories/clear-all?confirm=true`（不传 `confirm=true` 返回 `400`）
+
+聊天中的新增、更新和遗忘通过 `memory_updated` 通知，`items[].action` 对应 `INSERTED`、`MERGED` 或 `DELETED`。问答按当前时间读取有效记忆，排程按候选时段的开始时间使用适用的偏好。
 
 ---
 

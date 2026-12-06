@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import '../core/api_client.dart';
+import '../core/auth_state.dart';
 import '../core/memory_state.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
@@ -22,6 +24,9 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
   String _query = '';
   String? _editingId;
   String? _editError;
+  DateTime? _editExpiry;
+  bool _expiryChanged = false;
+  bool _savingEdit = false;
 
   @override
   void dispose() {
@@ -30,7 +35,7 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
     super.dispose();
   }
 
-  bool _matchesQuery(DemoMemory memory) {
+  bool _matchesQuery(PersonalMemory memory) {
     if (_query.trim().isEmpty) {
       return true;
     }
@@ -41,7 +46,7 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
         .contains(query);
   }
 
-  int _countFor(MemoryCategory? category, List<DemoMemory> memories) {
+  int _countFor(MemoryCategory? category, List<PersonalMemory> memories) {
     return memories.where((memory) {
       return (category == null || memory.category == category) &&
           _matchesQuery(memory);
@@ -64,10 +69,12 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
     }
   }
 
-  void _beginEdit(DemoMemory memory) {
+  void _beginEdit(PersonalMemory memory) {
     setState(() {
       _editingId = memory.id;
       _editError = null;
+      _editExpiry = memory.expiresAt;
+      _expiryChanged = false;
       _editController.value = TextEditingValue(
         text: memory.detail,
         selection: TextSelection.collapsed(offset: memory.detail.length),
@@ -79,30 +86,44 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
     setState(() {
       _editingId = null;
       _editError = null;
+      _editExpiry = null;
+      _expiryChanged = false;
       _editController.clear();
     });
   }
 
-  void _saveEdit() {
+  Future<void> _saveEdit() async {
     final id = _editingId;
-    if (id == null) {
+    if (id == null || _savingEdit) {
       return;
     }
     if (_editController.text.trim().isEmpty) {
       setState(() => _editError = '记忆内容不能为空');
       return;
     }
-    ref.read(memoryStoreProvider.notifier).updateMemory(
-          id,
-          _editController.text,
-        );
-    _cancelEdit();
+    setState(() => _savingEdit = true);
+    try {
+      await ref.read(memoryStoreProvider.notifier).updateMemory(
+            id,
+            _editController.text,
+            expiresAt: _editExpiry,
+            changeExpiry: _expiryChanged,
+          );
+      if (mounted && _editingId == id) _cancelEdit();
+    } catch (error) {
+      if (mounted) setState(() => _editError = apiErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _savingEdit = false);
+    }
   }
 
-  void _forget(String id) {
-    ref.read(memoryStoreProvider.notifier).forgetMemory(id);
-    if (_editingId == id) {
-      _cancelEdit();
+  Future<void> _forget(String id) async {
+    final notifier = ref.read(memoryStoreProvider.notifier);
+    try {
+      await notifier.forgetMemory(id);
+      if (mounted && _editingId == id) _cancelEdit();
+    } catch (error) {
+      if (mounted) notifier.showError(error);
     }
   }
 
@@ -146,14 +167,20 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
       },
     );
     if (confirmed == true && mounted) {
-      ref.read(memoryStoreProvider.notifier).clearMemories();
-      _cancelEdit();
+      final notifier = ref.read(memoryStoreProvider.notifier);
+      try {
+        await notifier.clearMemories();
+        if (mounted) _cancelEdit();
+      } catch (error) {
+        if (mounted) notifier.showError(error);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(memoryStoreProvider);
+    final online = ref.watch(accountApiProvider) != null;
     final memories = store.memories;
     final visible = memories.where((memory) {
       return (_selectedCategory == null ||
@@ -161,7 +188,7 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
           _matchesQuery(memory);
     }).toList();
 
-    return ColoredBox(
+    return Material(
       key: const Key('memory-hub-screen'),
       color: AppColors.canvas,
       child: SingleChildScrollView(
@@ -179,6 +206,17 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
                     onClear: _confirmClearAll,
                     onAdd: _openAddDialog,
                   ),
+                  if (online)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: store.loading
+                            ? null
+                            : ref.read(memoryStoreProvider.notifier).refresh,
+                        icon: const Icon(LucideIcons.refreshCw, size: 16),
+                        label: const Text('刷新记忆'),
+                      ),
+                    ),
                   const SizedBox(height: AppSpacing.lg),
                   _MemoryFilterBar(
                     wide: widget.wideLayout,
@@ -201,7 +239,9 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
                     ),
                   ],
                   const SizedBox(height: AppSpacing.lg),
-                  if (visible.isEmpty)
+                  if (store.loading)
+                    const LinearProgressIndicator()
+                  else if (visible.isEmpty)
                     _MemoryEmptyState(onAdd: _openAddDialog)
                   else
                     LayoutBuilder(
@@ -223,10 +263,15 @@ class _MemoryHubScreenState extends ConsumerState<MemoryHubScreen> {
                                   editing: _editingId == memory.id,
                                   editController: _editController,
                                   editError: _editError,
+                                  editExpiry: _editExpiry,
+                                  onExpiryChanged: (expiry) => setState(() {
+                                    _editExpiry = expiry;
+                                    _expiryChanged = expiry != memory.expiresAt;
+                                  }),
                                   onEdit: () => _beginEdit(memory),
                                   onForget: () => _forget(memory.id),
                                   onCancelEdit: _cancelEdit,
-                                  onSaveEdit: _saveEdit,
+                                  onSaveEdit: _savingEdit ? null : _saveEdit,
                                 ),
                               ),
                           ],
@@ -507,6 +552,8 @@ class _MemoryCard extends StatelessWidget {
     required this.editing,
     required this.editController,
     required this.editError,
+    required this.editExpiry,
+    required this.onExpiryChanged,
     required this.onEdit,
     required this.onForget,
     required this.onCancelEdit,
@@ -514,14 +561,16 @@ class _MemoryCard extends StatelessWidget {
     super.key,
   });
 
-  final DemoMemory memory;
+  final PersonalMemory memory;
   final bool editing;
   final TextEditingController editController;
   final String? editError;
+  final DateTime? editExpiry;
+  final ValueChanged<DateTime?> onExpiryChanged;
   final VoidCallback onEdit;
   final VoidCallback onForget;
   final VoidCallback onCancelEdit;
-  final VoidCallback onSaveEdit;
+  final VoidCallback? onSaveEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -544,6 +593,7 @@ class _MemoryCard extends StatelessWidget {
                 label: memory.source.label,
                 explicit: memory.source == MemorySource.explicit,
               ),
+              if (memory.isExpired) const _MemoryTag(label: '已过期'),
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -567,6 +617,7 @@ class _MemoryCard extends StatelessWidget {
                 ),
               ),
             ),
+            _MemoryExpiryField(value: editExpiry, onChanged: onExpiryChanged),
             if (editError != null)
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xxs),
@@ -596,6 +647,9 @@ class _MemoryCard extends StatelessWidget {
             ),
           ] else ...[
             Text(memory.detail, style: AppTextStyles.body),
+            if (memory.expiresAt case final expiry?)
+              Text('到期 ${memoryExpiryLabel(expiry)}（北京时间）',
+                  style: AppTextStyles.caption),
             const SizedBox(height: AppSpacing.md),
             Row(
               children: [
@@ -626,6 +680,68 @@ class _MemoryCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MemoryExpiryField extends StatelessWidget {
+  const _MemoryExpiryField({required this.value, required this.onChanged});
+
+  final DateTime? value;
+  final ValueChanged<DateTime?> onChanged;
+
+  Future<void> _pickExpiry(BuildContext context) async {
+    final now = beijingWallTime(DateTime.now());
+    final today = DateTime(now.year, now.month, now.day);
+    final lastDate = DateTime(now.year + 10, now.month, now.day);
+    final expiry = value;
+    final initial = expiry != null && expiry.isAfter(DateTime.now())
+        ? beijingWallTime(expiry)
+        : now;
+    final initialDay = DateTime(initial.year, initial.month, initial.day);
+    final day = await showDatePicker(
+      context: context,
+      firstDate: today,
+      lastDate: lastDate,
+      initialDate: initialDay.isAfter(lastDate) ? lastDate : initialDay,
+      helpText: '选择到期日期（北京时间）',
+      cancelText: '取消',
+      confirmText: '下一步',
+    );
+    if (day == null || !context.mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: expiry == null
+          ? const TimeOfDay(hour: 23, minute: 59)
+          : TimeOfDay.fromDateTime(initial),
+      helpText: '选择到期时间（北京时间）',
+      cancelText: '取消',
+      confirmText: '确认',
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (time == null || !context.mounted) return;
+    onChanged(DateTime.utc(day.year, day.month, day.day, time.hour, time.minute)
+        .subtract(const Duration(hours: 8)));
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          TextButton.icon(
+            onPressed: () => _pickExpiry(context),
+            icon: const Icon(LucideIcons.calendar, size: 16),
+            label: Text(
+                value == null ? '设置有效期' : '到期 ${memoryExpiryLabel(value!)}'),
+          ),
+          if (value != null)
+            TextButton(
+              onPressed: () => onChanged(null),
+              child: const Text('改为长期有效'),
+            ),
+        ],
+      );
 }
 
 class _MemoryTag extends StatelessWidget {
@@ -702,7 +818,9 @@ class _MemoryAddDialog extends ConsumerStatefulWidget {
 class _MemoryAddDialogState extends ConsumerState<_MemoryAddDialog> {
   final _detailController = TextEditingController();
   MemoryCategory _category = MemoryCategory.profile;
+  DateTime? _expiry;
   String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -710,16 +828,26 @@ class _MemoryAddDialogState extends ConsumerState<_MemoryAddDialog> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (_detailController.text.trim().isEmpty) {
       setState(() => _error = '记忆内容不能为空');
       return;
     }
-    final id = ref.read(memoryStoreProvider.notifier).addMemory(
-          category: _category,
-          detail: _detailController.text,
-        );
-    Navigator.of(context).pop(id);
+    setState(() => _saving = true);
+    try {
+      final id = await ref.read(memoryStoreProvider.notifier).addMemory(
+            category: _category,
+            detail: _detailController.text,
+            expiresAt: _expiry,
+          );
+      if (mounted) Navigator.of(context).pop(id);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = apiErrorMessage(error);
+        _saving = false;
+      });
+    }
   }
 
   @override
@@ -770,6 +898,10 @@ class _MemoryAddDialogState extends ConsumerState<_MemoryAddDialog> {
                   alignLabelWithHint: true,
                 ),
               ),
+              _MemoryExpiryField(
+                value: _expiry,
+                onChanged: (expiry) => setState(() => _expiry = expiry),
+              ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: AppSpacing.xs),
@@ -791,7 +923,7 @@ class _MemoryAddDialogState extends ConsumerState<_MemoryAddDialog> {
         ),
         FilledButton(
           key: const Key('save-new-memory'),
-          onPressed: _save,
+          onPressed: _saving ? null : _save,
           child: const Text('保存记忆'),
         ),
       ],
