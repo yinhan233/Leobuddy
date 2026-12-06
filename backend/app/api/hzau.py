@@ -25,6 +25,7 @@ from app.services.hzau.extensions import (
     query_dorm_power,
     search_library,
 )
+from app.services.hzau.normalizer import normalize_health_payload, normalize_network_payload
 from app.services.hzau.client import (
     init_portal_login,
     login_portal_and_sync,
@@ -278,7 +279,13 @@ async def hzau_health_cloud(
     args = {"year": year} if (metric == "test-scores" and year) else {}
     try:
         data = await _call_stdio_real(tool_name, args)
-        return {"source": "HZAU_HEALTH_CLOUD", "channel": "health_cloud", "metric": metric, "data": data}
+        return {
+            "source": "HZAU_HEALTH_CLOUD",
+            "channel": "health_cloud",
+            "metric": metric,
+            "summary": normalize_health_payload(metric, data),
+            "data": data,
+        }
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"健康云({metric})查询失败: {exc}") from exc
 
@@ -417,7 +424,12 @@ async def hzau_chargers(group_keyword: str = Query(default="")) -> dict[str, Any
 @router.get("/network")
 async def hzau_network(user: User = Depends(get_current_user)) -> dict[str, Any]:
     try:
-        return {"source": "HZAU_REAL_NETWORK", "data": await _call_stdio_real("campus_network_overview", {})}
+        raw = await _call_stdio_real("campus_network_overview", {})
+        return {
+            "source": "HZAU_REAL_NETWORK",
+            "summary": normalize_network_payload(raw),
+            "data": raw,
+        }
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"查询校园网费概览失败: {exc}") from exc
 

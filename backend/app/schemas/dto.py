@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 # -------------------- Auth DTOs --------------------
 
 class LoginRequest(BaseModel):
-    student_no: str = Field(..., min_length=6, max_length=20)
+    student_no: str = Field(..., min_length=1, max_length=32)
     password: str = Field(..., min_length=6, max_length=128)
 
 

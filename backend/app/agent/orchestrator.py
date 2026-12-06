@@ -47,45 +47,42 @@ async def stream_agent_reply(
     image_id: str | None = None,
 ) -> AsyncIterator[str]:
     """
-    智能体流式编排器：
-    基于 LangGraph StateGraph（LeoBuddyGraph）执行工具调用、校规 RAG 溯源、
-    排程预览生成与多模态输入解析，并按标准 SSE 协议逐帧推送至前端。
+    实时事件队列 SSE 编排器：
+    - 工具调用、引用胶囊、排程预览在执行瞬间实时推送，不再等到整轮结束才吐出；
+    - 自动加载同一 session_id 最近 10 条历史消息，支持自然多轮追问。
     """
-    import time
-
-    t_start = time.perf_counter()
     graph = LeoBuddyGraph()
-    state = await graph.run(prompt=prompt, user=user, db=db, image_id=image_id)
-    total_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+    state: dict[str, Any] = {}
 
-    if state.get("error"):
-        yield _sse_frame("error", {"message": str(state["error"])})
+    async for ev_name, payload in graph.run_stream(
+        prompt=prompt,
+        user=user,
+        db=db,
+        session_id=session_id,
+        image_id=image_id,
+    ):
+        if ev_name == "_final_state":
+            state = payload
+            continue
+        yield _sse_frame(ev_name, payload)
 
     tool_trace: list[dict[str, Any]] = []
     explicit_memory_events: list[dict[str, Any]] = []
-    raw_events = [ev for ev in (state.get("tool_events") or []) if ev.get("tool")]
-    per_tool_ms = max(1, total_ms // max(1, len(raw_events)))
-    for ev in raw_events:
+    for ev in state.get("tool_events") or []:
         t_name = str(ev.get("tool") or "")
-        t_args = ev.get("arguments") or {}
-        dur_ms = int(ev.get("duration_ms") or per_tool_ms)
-        yield _sse_frame("tool_call", {"tool": t_name, "status": "running", "arguments": t_args})
-        yield _sse_frame(
-            "tool_call",
-            {"tool": t_name, "status": "completed", "arguments": t_args, "duration_ms": dur_ms},
+        if not t_name:
+            continue
+        tool_trace.append(
+            {
+                "tool": t_name,
+                "arguments": ev.get("arguments") or {},
+                "duration_ms": int(ev.get("duration_ms") or 1),
+            }
         )
-        tool_trace.append({"tool": t_name, "arguments": t_args, "duration_ms": dur_ms})
         if t_name == "upsert_user_memory":
             explicit_memory_events.append(ev)
 
     citations = state.get("citations") or []
-    if citations:
-        yield _sse_frame("citations", {"citations": citations})
-
-    plan_proposal = state.get("plan_proposal")
-    if plan_proposal:
-        yield _sse_frame("plan_preview", plan_proposal)
-
     final_answer = str(state.get("final_answer") or "")
     if final_answer:
         chunk_size = 18

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
-from collections.abc import Callable
+import time
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypedDict
@@ -13,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.settings import resolve_effective_llm_config
 from app.core.config import UPLOAD_DIR, settings
-from app.db.models import Memory, User
+from app.db.models import ChatMessage, Memory, User
 from app.mcp_client.bridge import mcp_bridge
 
 CST = timezone(timedelta(hours=8))
@@ -160,6 +162,28 @@ class LeoBuddyGraph:
         )
         graph.add_edge("tool_exec", "reason")
         return graph.compile()
+
+    @staticmethod
+    def load_recent_history(db: Session, session_id: str | None, limit: int = 10, current_prompt: str = "") -> list[dict[str, str]]:
+        """加载当前会话最近 N 条历史消息，实现自然多轮上下文追问。"""
+        if not session_id:
+            return []
+        rows = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.session_id == session_id)
+            .order_by(ChatMessage.msg_id.desc())
+            .limit(limit + 1)
+            .all()
+        )
+        rows.reverse()
+        # 若最后一条正是刚刚落库的本轮 user 消息，避免重复拼入
+        if rows and rows[-1].role == "user" and current_prompt and rows[-1].content.strip() == current_prompt.strip():
+            rows = rows[:-1]
+        history: list[dict[str, str]] = []
+        for m in rows[-limit:]:
+            if m.role in ("user", "assistant") and m.content:
+                history.append({"role": m.role, "content": m.content[:1500]})
+        return history
 
     @staticmethod
     def load_image_data_url(image_id: str | None) -> str | None:
@@ -410,7 +434,13 @@ class LeoBuddyGraph:
         user: User,
         db: Session,
         image_id: str | None = None,
+        session_id: str | None = None,
+        event_queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] | None = None,
     ) -> AgentGraphState:
+        async def _emit(event: str, payload: dict[str, Any]) -> None:
+            if event_queue is not None:
+                await event_queue.put((event, payload))
+
         memories = (
             db.query(Memory)
             .filter(Memory.user_id == user.user_id)
@@ -420,6 +450,7 @@ class LeoBuddyGraph:
         )
         llm_cfg = resolve_effective_llm_config(user, db)
         data_url = self.load_image_data_url(image_id)
+        history_msgs = self.load_recent_history(db, session_id=session_id, limit=10, current_prompt=prompt)
 
         vlm_model = str(llm_cfg.get("vlm_model") or "").strip()
         base_model = str(llm_cfg.get("model_name") or "")
@@ -467,7 +498,6 @@ class LeoBuddyGraph:
                 if tool_calls:
                     new_messages = [*messages, msg]
                     if step >= max_steps:
-                        # 达到步数上限时，强制汇总一次不带工具的最终回答
                         summary_data = await _call_openai_compat(
                             base_url=llm_cfg["base_url"],
                             api_key=llm_cfg["api_key"],
@@ -500,8 +530,10 @@ class LeoBuddyGraph:
                     "source": llm_cfg["source"],
                 }
             except Exception as exc:
+                err_text = f"模型网关调用异常，已自动切换本地工具降级模式: {exc}"
+                await _emit("error", {"message": err_text})
                 return {
-                    "error": f"模型网关调用异常，已自动切换本地工具降级模式: {exc}",
+                    "error": err_text,
                     "pending_tool_calls": [],
                     "step": step,
                     "source": "local_fallback",
@@ -523,20 +555,29 @@ class LeoBuddyGraph:
                 except json.JSONDecodeError:
                     parsed_args = {}
 
+                await _emit("tool_call", {"tool": t_name, "status": "running", "arguments": parsed_args})
+                t0 = time.perf_counter()
                 try:
                     t_res = await mcp_bridge.call_tool(t_name, parsed_args, user, db)
                 except Exception as exc:
                     t_res = {"error": str(exc)}
+                dur_ms = max(1, round((time.perf_counter() - t0) * 1000))
+                await _emit(
+                    "tool_call",
+                    {"tool": t_name, "status": "completed", "arguments": parsed_args, "duration_ms": dur_ms},
+                )
 
-                ev: dict[str, Any] = {"tool": t_name, "arguments": parsed_args}
+                ev: dict[str, Any] = {"tool": t_name, "arguments": parsed_args, "duration_ms": dur_ms}
                 if t_name == "upsert_user_memory" and isinstance(t_res, dict) and "memory_id" in t_res:
                     ev["memory_id"] = t_res.get("memory_id")
                 tool_events.append(ev)
 
                 if t_name == "campus_rag_search" and isinstance(t_res, dict) and t_res.get("citations"):
                     citations = list(t_res.get("citations") or [])
+                    await _emit("citations", {"citations": citations})
                 if t_name == "plan_study_schedule" and isinstance(t_res, dict) and not t_res.get("error"):
                     plan_proposal = t_res
+                    await _emit("plan_preview", plan_proposal)
 
                 messages.append(
                     {
@@ -555,13 +596,15 @@ class LeoBuddyGraph:
             }
 
         compiled = self.build_graph(reason_node, tool_exec_node)
+        initial_messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            *history_msgs,
+            {"role": "user", "content": user_content},
+        ]
         initial_state: AgentGraphState = {
             "prompt": prompt,
             "image_id": image_id,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
+            "messages": initial_messages,
             "tools": tools,
             "step": 0,
             "max_steps": 4,
@@ -577,6 +620,10 @@ class LeoBuddyGraph:
 
         state: AgentGraphState = await compiled.ainvoke(initial_state)
 
+        prev_tool_count = len(state.get("tool_events") or [])
+        had_citations = bool(state.get("citations"))
+        had_plan = bool(state.get("plan_proposal"))
+
         if state.get("error") or not llm_cfg.get("api_key") or not (state.get("final_answer") or "").strip():
             state = await self._run_local_fallback(
                 prompt=prompt,
@@ -588,4 +635,55 @@ class LeoBuddyGraph:
             )
 
         state = await self._ensure_grounding(prompt=prompt, user=user, db=db, state=state)
+
+        # 将兜底或接地阶段补充执行的事件实时补推到队列
+        if event_queue is not None:
+            for extra_ev in (state.get("tool_events") or [])[prev_tool_count:]:
+                t_name = str(extra_ev.get("tool") or "")
+                t_args = extra_ev.get("arguments") or {}
+                dur_ms = int(extra_ev.get("duration_ms") or 5)
+                if t_name:
+                    await _emit("tool_call", {"tool": t_name, "status": "running", "arguments": t_args})
+                    await _emit("tool_call", {"tool": t_name, "status": "completed", "arguments": t_args, "duration_ms": dur_ms})
+            if not had_citations and state.get("citations"):
+                await _emit("citations", {"citations": state["citations"]})
+            if not had_plan and state.get("plan_proposal"):
+                await _emit("plan_preview", state["plan_proposal"])
+
         return state
+
+    async def run_stream(
+        self,
+        prompt: str,
+        user: User,
+        db: Session,
+        session_id: str | None = None,
+        image_id: str | None = None,
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        """实时事件队列流式执行器：工具事件、引用胶囊、排程卡片在产生瞬间立即推送。"""
+        queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+        result_holder: dict[str, Any] = {}
+
+        async def _worker() -> None:
+            try:
+                result_holder["state"] = await self.run(
+                    prompt=prompt,
+                    user=user,
+                    db=db,
+                    image_id=image_id,
+                    session_id=session_id,
+                    event_queue=queue,
+                )
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(_worker())
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield item
+
+        await task
+        final_state: AgentGraphState = result_holder.get("state") or {}
+        yield ("_final_state", dict(final_state))

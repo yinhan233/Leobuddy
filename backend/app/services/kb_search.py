@@ -69,8 +69,28 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ALNUM_TOKEN_RE = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)?")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUERY_FILLER_RE = re.compile(
-    r"(请问|一下|怎么|如何|为什么|什么|哪些|多少|可以|能否|是否|应该|想要|想问|如果|的话|[的了吗呢啊吧呀哦我你他她它])"
+    r"(请问|一下|怎么|如何|为什么|什么|哪些|多少|可以|能否|是否|应该|想要|想问|如果|的话|怎么办|[的了吗呢啊吧呀哦我你他她它])"
 )
+
+# 华农校园口语同义词扩展表（仅在命中明确校园口语意象时扩展，避免对虚构问题误触发）
+_CAMPUS_SYNONYMS: list[tuple[tuple[str, ...], str]] = [
+    (("发烧", "生病", "住院", "身体不舒服", "去不了考场", "考不了试", "赶不上考试"), "缓考 申请 条件 流程 诊断证明"),
+    (("换专业", "改专业", "转院系"), "转专业 管理办法 学分绩 考核"),
+    (("暂停学业", "停学", "回家养病"), "休学 复学 办理流程"),
+    (("挂科", "没考过", "不及格", "重考"), "补考 重修 课程考核"),
+    (("绩点", "学分绩", "均分"), "学分绩 GPA 折算办法"),
+    (("体锻", "长跑", "体测免考", "免体测"), "体质健康测试 南湖跑 免测 申请"),
+]
+
+
+def _expand_campus_synonyms(query: str) -> str:
+    extras: list[str] = []
+    for triggers, expansion in _CAMPUS_SYNONYMS:
+        if any(t in query for t in triggers):
+            extras.append(expansion)
+    if not extras:
+        return query
+    return f"{query} {' '.join(extras)}"
 
 
 @dataclass(slots=True)
@@ -299,10 +319,11 @@ def search_dual_layer_kb(
     if not clean_query or top_k <= 0:
         return {"low_confidence": True, "citations": []}
 
-    q_bigrams = _extract_cjk_bigrams(clean_query, strip_fillers=True)
+    expanded_query = _expand_campus_synonyms(clean_query)
+    q_bigrams = _extract_cjk_bigrams(expanded_query, strip_fillers=True)
     if not q_bigrams:
-        q_bigrams = _extract_cjk_bigrams(clean_query, strip_fillers=False)
-    q_alnum = _extract_alnum_tokens(clean_query)
+        q_bigrams = _extract_cjk_bigrams(expanded_query, strip_fillers=False)
+    q_alnum = _extract_alnum_tokens(expanded_query)
 
     if not q_bigrams and not q_alnum:
         return {"low_confidence": True, "citations": []}
