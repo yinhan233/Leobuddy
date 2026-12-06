@@ -5,6 +5,7 @@ import 'package:leobuddy_app/core/adaptive_shell.dart';
 import 'package:leobuddy_app/core/shell_tab.dart';
 import 'package:leobuddy_app/core/theme/app_colors.dart';
 import 'package:leobuddy_app/core/theme/app_theme.dart';
+import 'package:leobuddy_app/screens/chat_workspace_screen.dart';
 
 const _wideSidebar = Key('wide-sidebar');
 const _narrowNavigation = Key('narrow-navigation');
@@ -31,6 +32,10 @@ Future<void> _resize(WidgetTester tester, Size size) async {
 }
 
 void _expectTab(ShellTab tab) {
+  if (tab == ShellTab.chat) {
+    expect(find.byType(ChatWorkspaceScreen), findsOneWidget);
+    return;
+  }
   expect(find.byKey(Key('tab-placeholder-${tab.name}')), findsOneWidget);
 }
 
@@ -90,8 +95,12 @@ void main() {
     expect(find.byType(BottomNavigationBar), findsNothing);
     expect(tester.getSize(find.byKey(_wideSidebar)), const Size(64, 600));
     expect(
-      tester.getSize(find.byKey(const Key('tab-placeholder-chat'))),
+      tester.getSize(find.byKey(const Key('chat-workspace'))),
       const Size(776, 600),
+    );
+    expect(
+      tester.getSize(find.byKey(const Key('chat-session-sidebar'))),
+      const Size(240, 600),
     );
   });
 
