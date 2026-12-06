@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeoBuddy 后端接口与真实校园联调台</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#ffffff; --primary:#f97316; --green:#10b981; --blue:#0284c7; --text:#0f172a; --muted:#64748b; --border:#e2e8f0; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
+    header { background:#fff; border-bottom:1px solid var(--border); padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+    .brand { font-weight:700; font-size:17px; display:flex; align-items:center; gap:10px; }
+    .badge { background:#fff7ed; color:var(--primary); border:1px solid #fed7aa; padding:2px 8px; border-radius:999px; font-size:12px; }
+    .links { display:flex; align-items:center; gap:12px; }
+    .links a { color:var(--blue); text-decoration:none; font-size:13px; font-weight:500; }
+    main { max-width:1240px; margin:16px auto; padding:0 14px; display:grid; grid-template-columns:390px 1fr; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:15px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+    h2 { margin:14px 0 8px; font-size:13.5px; color:#334155; display:flex; align-items:center; justify-content:space-between; }
+    h2:first-child { margin-top:0; }
+    button { background:var(--primary); color:#fff; border:none; border-radius:8px; padding:7px 10px; font-size:12.5px; cursor:pointer; font-weight:500; }
+    button.sec { background:#0f172a; }
+    button.green { background:var(--green); }
+    button.blue { background:var(--blue); }
+    button.outline { background:#fff; color:var(--text); border:1px solid var(--border); }
+    button:hover { opacity:.92; }
+    .btn-grid { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+    .status { font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5; }
+    .ok { color:#059669; font-weight:600; }
+    .warn { color:#d97706; font-weight:600; }
+    pre { background:#0f172a; color:#e2e8f0; padding:14px; border-radius:10px; overflow:auto; max-height:540px; font-size:12.5px; line-height:1.5; margin:0; white-space:pre-wrap; word-break:break-word; }
+    .row { display:flex; gap:6px; margin-top:6px; }
+    input[type="text"], input[type="password"] { width:100%; border:1px solid var(--border); border-radius:8px; padding:7px 9px; font-size:12.5px; }
+    .pill { display:inline-block; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; border-radius:999px; padding:2px 8px; font-size:12px; margin:0 6px 8px 0; }
+    .modal-backdrop { position:fixed; inset:0; background:rgba(15,23,42,.45); display:none; align-items:center; justify-content:center; z-index:50; }
+    .modal-backdrop.open { display:flex; }
+    .modal { background:#fff; width:460px; max-width:94vw; border-radius:14px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,.25); }
+    .field { margin-bottom:12px; }
+    .field label { display:block; font-size:12.5px; color:var(--muted); margin-bottom:4px; }
+    .modal-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+    .progress-bar { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+    .step-chip { font-size:11.5px; padding:3px 8px; border-radius:999px; border:1px solid #bbf7d0; background:#f0fdf4; color:#15803d; }
+    .dorm-box { background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>🦁 LeoBuddy（狮搭）后端联调台</span>
+      <span class="badge">LangGraph + 真实华农接口 + Flutter v1.1</span>
+    </div>
+    <div class="links">
+      <button class="blue" onclick="openSettingsModal()">🔑 模型 API Key 设置</button>
+      <a href="/docs" target="_blank">Swagger ↗</a>
+      <a href="/api/tools/schemas" target="_blank">Tool Schema ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. 身份认证与模型状态</h2>
+      <div class="btn-grid">
+        <button class="blue" onclick="realHzauLogin()">🎓 真实华农 CAS 登录</button>
+        <button class="green" onclick="demoLogin()">⚡ 切换 Demo 角色</button>
+      </div>
+      <div id="authStatus" class="status">当前状态：未登录</div>
+      <div id="llmStatus" class="status">模型状态：检测中...</div>
+
+      <h2>2. 教务与南湖跑（本研 / 狮山有你通道）</h2>
+      <div class="btn-grid">
+        <button class="outline" onclick="callHzauApi('/api/hzau/grades')">📊 真实历史成绩/GPA</button>
+        <button class="outline" onclick="callHzauApi('/api/hzau/exams')">📝 真实考试安排</button>
+        <button class="outline" onclick="callApi('/api/schedule/weekly?week_no=14', true)">📅 本周课表</button>
+        <button class="outline" onclick="callApi('/api/hzau/southlake-run', true)">🏃 南湖跑（狮山有你）</button>
+      </div>
+
+      <h2>3. 健康云（门户 CAS 独立通道）</h2>
+      <div class="btn-grid">
+        <button class="outline" onclick="callApi('/api/hzau/health/test-scores', true)">🩺 体测成绩</button>
+        <button class="outline" onclick="callApi('/api/hzau/health/pe-scores', true)">🏅 体育课成绩</button>
+        <button class="outline" onclick="callApi('/api/hzau/health/lake-run', true)">🌊 健康云环湖跑</button>
+        <button class="outline" onclick="callApi('/api/hzau/health/test-orders', true)">📋 体测预约</button>
+      </div>
+
+      <h2>4. 真实校园生活（免登录 & 后勤）</h2>
+      <div class="btn-grid">
+        <button class="outline" onclick="callApi('/api/hzau/empty-rooms?site_name=三教A1')">🏫 真实空教室(三教A1)</button>
+        <button class="outline" onclick="callApi('/api/hzau/library/search?keyword=机器学习')">📚 真实图书馆检索</button>
+        <button class="outline" onclick="callApi('/api/hzau/bus/routes')">🚌 真实校巴线路</button>
+        <button class="outline" onclick="callApi('/api/hzau/chargers?group_keyword=博园')">🔋 博园充电桩</button>
+        <button class="outline" onclick="callApi('/api/hzau/network', true)">🌐 校园网费概览</button>
+        <button class="outline" onclick="callApi('/api/hzau/payments')">💳 缴费入口</button>
+      </div>
+
+      <h2>5. 真实寝室绑定与电量查询（无假默认）</h2>
+      <div class="dorm-box">
+        <div class="row" style="margin-top:0">
+          <input id="dormBuild" type="text" placeholder="楼栋如 博01栋 / 荟13栋" />
+          <input id="dormFloor" type="text" placeholder="楼层如 3楼" style="max-width:84px" />
+          <input id="dormRoom" type="text" placeholder="房号如 301" style="max-width:86px" />
+        </div>
+        <div class="btn-grid" style="margin-top:7px">
+          <button class="outline" onclick="lookupDormRooms()">🔍 查该层真实房号</button>
+          <button class="sec" onclick="bindAndQueryDorm()">⚡ 绑定并查真实电量</button>
+        </div>
+      </div>
+
+      <h2>6. AI 编排（LangGraph + SSE 卡片）</h2>
+      <div class="btn-grid">
+        <button class="sec" onclick="callApi('/api/tools/status')">🔌 MCP 工具去重状态</button>
+        <button class="outline" onclick="previewSmartPlan()">🧩 0冲突智能排程</button>
+      </div>
+      <div class="row">
+        <input id="promptInput" type="text" value="华农本科生缓考申请流程是什么？请查询校规知识库" />
+        <button onclick="runChat()">发送</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="progress-bar">
+        <span class="step-chip">✅ 真实校园全接通（无假电费/南湖跑与健康云分离）</span>
+        <span class="step-chip">✅ PyPDF真实解析 + 防重</span>
+        <span class="step-chip">✅ LangGraph StateGraph + SSE卡片</span>
+      </div>
+      <h2>
+        <span id="respTitle">响应预览</span>
+        <span id="respMeta" style="font-size:12px;color:#64748b;font-weight:400;">就绪</span>
+      </h2>
+      <div id="toolPills"></div>
+      <pre id="output">请先点击左上角「🎓 真实华农 CAS 登录」登录你的真实账号，或绑定你自己的寝室楼栋/房号查询真实电量。</pre>
+    </section>
+  </main>
+
+  <!-- 用户自定义 API Key（BYOK）设置弹窗 -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h2>🔑 模型 API Key 设置（OpenAI 兼容网关）</h2>
+      <p class="status" style="margin:0 0 12px">密钥经 Fernet 对称加密存储在当前账号下，接口仅回显脱敏掩码。</p>
+      <div class="field">
+        <label>厂商名称（deepseek / qwen / openai / ollama）</label>
+        <input id="cfgProvider" type="text" value="deepseek" />
+      </div>
+      <div class="field">
+        <label>Base URL</label>
+        <input id="cfgBaseUrl" type="text" value="https://api.deepseek.com/v1" />
+      </div>
+      <div class="field">
+        <label>模型名称（Model Name）</label>
+        <input id="cfgModel" type="text" value="deepseek-chat" />
+      </div>
+      <div class="field">
+        <label>API Key（留空测试则使用当前生效配置）</label>
+        <input id="cfgApiKey" type="password" placeholder="sk-..." />
+      </div>
+      <div id="testResult" class="status"></div>
+      <div class="modal-actions">
+        <button class="outline" onclick="closeSettingsModal()">关闭</button>
+        <button class="sec" onclick="testLlmConfig()">🔌 测试连接</button>
+        <button class="green" onclick="saveLlmConfig()">💾 保存生效</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let accessToken = "";
+    let hzauSessionId = "";
+
+    function show(title, meta, data, pills = []) {
+      document.getElementById("respTitle").textContent = title;
+      document.getElementById("respMeta").textContent = meta;
+      document.getElementById("toolPills").innerHTML = pills.map(p => `<span class="pill">${p}</span>`).join("");
+      document.getElementById("output").textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    }
+
+    async function refreshLlmStatus() {
+      if (!accessToken) return;
+      const res = await fetch("/api/settings/llm", { headers: { Authorization: `Bearer ${accessToken}` } });
+      const data = await res.json();
+      document.getElementById("llmStatus").innerHTML =
+        `当前模型：<span class="ok">${data.model_name}</span>（来源: ${data.effective_source}，Key: ${data.api_key_masked || "未配置"}）`;
+      document.getElementById("cfgProvider").value = data.provider_name || "deepseek";
+      document.getElementById("cfgBaseUrl").value = data.base_url || "https://api.deepseek.com/v1";
+      document.getElementById("cfgModel").value = data.model_name || "deepseek-chat";
+    }
+
+    async function realHzauLogin() {
+      const t0 = performance.now();
+      show("POST /api/hzau/env-login-sync", "正在直连华农统一身份认证...", "正在通过 CAS 登录并同步本研平台真实课表...", ["CAS 实时登录"]);
+      const res = await fetch("/api/hzau/env-login-sync", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        show("POST /api/hzau/env-login-sync", `${res.status} · ${Math.round(performance.now() - t0)}ms`, data);
+        return;
+      }
+      accessToken = data.access_token || "";
+      hzauSessionId = data.hzau_session_id || "";
+      document.getElementById("authStatus").innerHTML =
+        `<span class="ok">✅ 真实账号：${data.user.username}（${data.user.student_no} · ${data.user.major_grade || "华农"} · ${data.synced_courses}门课）</span>`;
+      show("POST /api/hzau/env-login-sync", `${res.status} · ${Math.round(performance.now() - t0)}ms`, data, ["真实 CAS 会话", `source: ${data.source}`]);
+      await refreshLlmStatus();
+    }
+
+    async function demoLogin() {
+      const t0 = performance.now();
+      const res = await fetch("/api/auth/demo-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset_role: "cs_junior_2024" })
+      });
+      const data = await res.json();
+      accessToken = data.access_token || "";
+      hzauSessionId = "";
+      document.getElementById("authStatus").innerHTML =
+        `<span class="warn">Demo 体验账号：${data.user.username}（${data.user.student_no}）</span>`;
+      show("POST /api/auth/demo-login", `${res.status} · ${Math.round(performance.now() - t0)}ms`, data);
+      await refreshLlmStatus();
+    }
+
+    async function callApi(url, needAuth = false) {
+      if (needAuth && !accessToken) await demoLogin();
+      const t0 = performance.now();
+      const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+      const res = await fetch(url, { headers });
+      const data = await res.json();
+      show(`GET ${url}`, `${res.status} · ${Math.round(performance.now() - t0)}ms`, data);
+    }
+
+    async function callHzauApi(baseUrl) {
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      const url = hzauSessionId ? `${baseUrl}${sep}session_id=${encodeURIComponent(hzauSessionId)}` : baseUrl;
+      await callApi(url, false);
+    }
+
+    async function lookupDormRooms() {
+      const b = document.getElementById("dormBuild").value.trim() || "博01栋";
+      const f = document.getElementById("dormFloor").value.trim() || "1楼";
+      await callApi(`/api/hzau/dorm-power/rooms?build_name=${encodeURIComponent(b)}&floor_name=${encodeURIComponent(f)}`);
+    }
+
+    async function bindAndQueryDorm() {
+      if (!accessToken) await demoLogin();
+      const building = document.getElementById("dormBuild").value.trim();
+      const floor = document.getElementById("dormFloor").value.trim();
+      const room = document.getElementById("dormRoom").value.trim();
+      if (building && room) {
+        await fetch("/api/hzau/subscriptions/dorm_power", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({ building, floor, room })
+        });
+      }
+      await callApi("/api/hzau/dorm-power", true);
+    }
+
+    async function previewSmartPlan() {
+      if (!accessToken) await demoLogin();
+      const t0 = performance.now();
+      const deadline = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString().slice(0, 19);
+      const res = await fetch("/api/schedule/plan/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ title: "操作系统课程设计报告", course_name: "操作系统", deadline, estimated_minutes: 240, priority: "HIGH" })
+      });
+      const data = await res.json();
+      show("POST /api/schedule/plan/preview", `${res.status} · ${Math.round(performance.now() - t0)}ms`, data, ["0冲突校验", "偏好感知排程"]);
+    }
+
+    async function runChat() {
+      if (!accessToken) await demoLogin();
+      const prompt = document.getElementById("promptInput").value.trim();
+      if (!prompt) return;
+      const t0 = performance.now();
+      show("POST /api/chat/stream (LangGraph SSE)", "流式生成中...", "正在运行 LangGraph 状态图与工具调用...", ["LangGraph", "SSE"]);
+      const res = await fetch("/api/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ prompt })
+      });
+      const text = await res.text();
+      show("POST /api/chat/stream (LangGraph SSE)", `${res.status} · ${Math.round(performance.now() - t0)}ms`, text, ["LangGraph", "SSE"]);
+    }
+
+    function openSettingsModal() {
+      document.getElementById("testResult").textContent = "";
+      document.getElementById("settingsModal").classList.add("open");
+    }
+    function closeSettingsModal() {
+      document.getElementById("settingsModal").classList.remove("open");
+    }
+
+    async function testLlmConfig() {
+      if (!accessToken) await demoLogin();
+      document.getElementById("testResult").innerHTML = `<span class="warn">正在测试连通性...</span>`;
+      const body = {
+        base_url: document.getElementById("cfgBaseUrl").value.trim(),
+        model_name: document.getElementById("cfgModel").value.trim(),
+        api_key: document.getElementById("cfgApiKey").value.trim() || null
+      };
+      const res = await fetch("/api/settings/llm/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      document.getElementById("testResult").innerHTML = data.ok
+        ? `<span class="ok">✅ 连接成功（${data.latency_ms}ms，模型回复：${data.reply_preview}）</span>`
+        : `<span style="color:#dc2626">❌ 失败：${data.message || data.detail}</span>`;
+    }
+
+    async function saveLlmConfig() {
+      if (!accessToken) await demoLogin();
+      const apiKey = document.getElementById("cfgApiKey").value.trim();
+      if (!apiKey) {
+        document.getElementById("testResult").innerHTML = `<span style="color:#dc2626">请输入 API Key 后保存</span>`;
+        return;
+      }
+      const res = await fetch("/api/settings/llm", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({
+          provider_name: document.getElementById("cfgProvider").value.trim(),
+          base_url: document.getElementById("cfgBaseUrl").value.trim(),
+          model_name: document.getElementById("cfgModel").value.trim(),
+          api_key: apiKey,
+          is_active: true
+        })
+      });
+      const data = await res.json();
+      document.getElementById("cfgApiKey").value = "";
+      document.getElementById("testResult").innerHTML = `<span class="ok">✅ 已加密保存（${data.api_key_masked}）</span>`;
+      await refreshLlmStatus();
+    }
+
+    realHzauLogin();
+  </script>
+</body>
+</html>
