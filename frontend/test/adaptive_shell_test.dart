@@ -6,6 +6,7 @@ import 'package:leobuddy_app/core/shell_tab.dart';
 import 'package:leobuddy_app/core/theme/app_colors.dart';
 import 'package:leobuddy_app/core/theme/app_theme.dart';
 import 'package:leobuddy_app/screens/chat_workspace_screen.dart';
+import 'package:leobuddy_app/screens/memory_hub_screen.dart';
 import 'package:leobuddy_app/screens/schedule_board_screen.dart';
 
 const _wideSidebar = Key('wide-sidebar');
@@ -41,7 +42,7 @@ void _expectTab(ShellTab tab) {
     expect(find.byType(ScheduleBoardScreen), findsOneWidget);
     return;
   }
-  expect(find.byKey(Key('tab-placeholder-${tab.name}')), findsOneWidget);
+  expect(find.byType(MemoryHubScreen), findsOneWidget);
 }
 
 void main() {
