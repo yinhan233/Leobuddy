@@ -1,4 +1,4 @@
-"""密码加密工具模块（与客户端 RSA/ECB/PKCS1Padding 规则一致）。"""
+"""密码加密工具模块（与客户端及 CAS 的 RSA/ECB/PKCS1Padding 规则一致）。"""
 
 from __future__ import annotations
 
@@ -38,17 +38,15 @@ def parse_rsa_public_key_pem(pem: str = PUBLIC_KEY_PEM) -> tuple[int, int]:
     ]
     der = base64.b64decode("".join(lines))
 
-    # SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT STRING }
     tag, spki_body, _ = _read_asn1_tlv(der, 0)
     if tag != 0x30:
         raise ValueError("无效的 SubjectPublicKeyInfo 结构")
 
-    _, _, pos = _read_asn1_tlv(spki_body, 0)  # 跳过 AlgorithmIdentifier
+    _, _, pos = _read_asn1_tlv(spki_body, 0)
     bit_tag, bit_string, _ = _read_asn1_tlv(spki_body, pos)
     if bit_tag != 0x03 or not bit_string:
         raise ValueError("无效的 subjectPublicKey BIT STRING")
 
-    # BIT STRING 首字节为 unused bits，其后为 RSAPublicKey SEQUENCE
     rsa_der = bit_string[1:]
     rsa_tag, rsa_seq, _ = _read_asn1_tlv(rsa_der, 0)
     if rsa_tag != 0x30:
@@ -72,7 +70,7 @@ def rsa_pkcs1_v15_encrypt(plaintext: bytes, n: int, e: int) -> bytes:
     ps_len = key_size - len(plaintext) - 3
     padding = bytearray()
     while len(padding) < ps_len:
-        byte = secrets.randbelow(255) + 1  # 非零随机字节 (1..255)
+        byte = secrets.randbelow(255) + 1
         padding.append(byte)
 
     em = b"\x00\x02" + bytes(padding) + b"\x00" + plaintext
@@ -81,9 +79,18 @@ def rsa_pkcs1_v15_encrypt(plaintext: bytes, n: int, e: int) -> bytes:
     return c.to_bytes(key_size, "big")
 
 
-def encrypt_password(password: str, pem: str = PUBLIC_KEY_PEM) -> str:
-    """按客户端规范加密密码：Base64(RSA/ECB/PKCS1Padding(utf8)) + '_RSA'。"""
+def rsa_encrypt_b64(plaintext: str, pem: str = PUBLIC_KEY_PEM) -> str:
+    """使用指定 PEM 公钥加密并返回纯 Base64 字符串。"""
     n, e = parse_rsa_public_key_pem(pem)
-    cipher_bytes = rsa_pkcs1_v15_encrypt(password.encode("utf-8"), n, e)
-    b64 = base64.b64encode(cipher_bytes).decode("ascii")
-    return f"{b64}_RSA"
+    cipher_bytes = rsa_pkcs1_v15_encrypt(plaintext.encode("utf-8"), n, e)
+    return base64.b64encode(cipher_bytes).decode("ascii")
+
+
+def encrypt_password(password: str, pem: str = PUBLIC_KEY_PEM) -> str:
+    """按应用客户端规范加密密码：Base64(RSA/ECB/PKCS1Padding(utf8)) + '_RSA'。"""
+    return f"{rsa_encrypt_b64(password, pem)}_RSA"
+
+
+def encrypt_cas_password(password: str, pem: str) -> str:
+    """按统一身份认证 CAS 规范加密密码：'__RSA__' + Base64(...)。"""
+    return f"__RSA__{rsa_encrypt_b64(password, pem)}"

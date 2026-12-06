@@ -40,6 +40,7 @@ https://lion.hzau.edu.cn/app/v2/*
 | `query_southlake_run` | `POST /southlake` | 无（使用已登录账号） | 个人南湖跑分学期达标次数与明细 |
 | `query_dorm_power` | `GET /power/rooms` + `POST /power/value` | `build_name`, `floor_name`, `room_name` 或 `room_code` | 剩余电量与抄表时间 |
 | `query_free_rooms` | `GET /freeroom` | `date`, `building`, `block`（可选）, `floor` | 按节次映射的空闲教室列表 |
+| `get_payment_link` | `CampusPaymentService` | `fee_type`（tuition/network/electricity）, `channel`（alipay/wechat/wecom） | 官方缴费或支付跳转链接；只返回链接，不提交订单、不代扣款 |
 | `search_library` | `GET /library/books` + `GET /library/detail` | `keyword`, `search_type`, `page` | 图书列表与馆藏索书号/可借状态 |
 
 ## 4. 安全与配置规范
